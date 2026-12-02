@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <title>Полка — семейные закупки</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="Полка — обзор">
+      <span class="brand-mark" data-icon="bag"></span>
+      <span><strong>Полка</strong><small>Семейные закупки</small></span>
+    </a>
+    <nav id="navigation" aria-label="Разделы приложения">
+      <a href="#overview" data-page="overview"><span data-icon="grid"></span>Обзор</a>
+      <a href="#receipts" data-page="receipts"><span data-icon="receipt"></span>Журнал покупок</a>
+      <a href="#stock" data-page="stock"><span data-icon="box"></span>Что дома</a>
+      <a href="#plan" data-page="plan"><span data-icon="list"></span>План закупки</a>
+      <a href="#stores" data-page="stores"><span data-icon="store"></span>Магазины</a>
+    </nav>
+    <div class="workspace-note">
+      <div class="workspace-mark" data-icon="shield"></div>
+      <strong id="workspace-title"></strong>
+      <p id="workspace-description"></p>
+    </div>
+  </aside>
+  <main>
+    <header class="page-header">
+      <div><h1 id="page-title">Обзор покупок</h1><p id="page-description"></p></div>
+      <div class="header-actions">
+        <label id="period-label" class="period"><span data-icon="calendar"></span><select id="period" aria-label="Месяц"></select></label>
+        <button type="button" class="button primary" id="add-receipt"><span data-icon="plus"></span>Добавить чек</button>
+      </div>
+    </header>
+    <p id="announcement" class="announcement" role="status" hidden></p>
+    <section id="content" aria-labelledby="page-title" aria-busy="true"><p class="muted">Загружаем журнал…</p></section>
+  </main>
+  <dialog id="dialog">
+    <div class="dialog-heading">
+      <h2 id="dialog-title"></h2>
+      <button type="button" class="icon-button" id="close-dialog" aria-label="Закрыть" data-icon="close"></button>
+    </div>
+    <div id="dialog-content"></div>
+  </dialog>
+</body>
+</html>

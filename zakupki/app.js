@@ -1,0 +1,485 @@
+"use strict";
+
+const icons = {
+  bag: '<path d="M5 8h14l1.5 12h-17L5 8Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
+  receipt: '<path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2v-17Z"/><path d="M9 8h6m-6 4h6"/>',
+  box: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 10h14m-10 3v3m0-10v1"/>',
+  list: '<rect x="6" y="4" width="13" height="17" rx="2"/><path d="M10 3h5v4h-5V3Zm0 9h5m-5 4h5"/>',
+  store: '<path d="m3 9 2-5h14l2 5m-18 0v2a2 2 0 0 0 4 0 2 2 0 0 0 4 0 2 2 0 0 0 4 0 2 2 0 0 0 4 0m-14 3v6h14v-6m-9 6v-5h4v5"/>',
+  shield: '<path d="m12 3 7 3v6c0 3-3 6-7 9-4-3-7-6-7-9V6l7-3Z"/><path d="m9 12 2 2 4-4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  calendar: '<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v5m8-5v5M4 10h16"/>',
+  wallet: '<path d="M20 8H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h15V8ZM4 8l13-4 2 4m1 4h-5v3h5"/>',
+  repeat: '<path d="M4 9h14l-3-3m5 9H6l3 3M5 9l-2 3m16 3 2-3"/>',
+  arrow: '<path d="m10 5 7 7-7 7"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>'
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+document.querySelectorAll("[data-icon]").forEach((element) => { element.innerHTML = icon(element.dataset.icon); });
+
+const $ = (id) => document.getElementById(id);
+const escapeText = (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+const monthFormat = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" });
+const shortDate = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
+const rubles = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const cash = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (value) => value == null ? "—" : `${(Number.isInteger(Number(value)) ? rubles : cash).format(Number(value))} ₽`;
+const digits = (value) => rubles.format(value);
+const local = location.protocol === "http:" && location.hostname === "127.0.0.1" && location.port === "8765";
+const months = Object.fromEntries([
+  ["overview", ["Обзор покупок", "Расходы семьи, любимые продукты и покупки за выбранный месяц."]],
+  ["receipts", ["Журнал покупок", "Чеки из магазинов и завершённые заказы в одном месте."]],
+  ["stock", ["Что дома", "Уточняй остатки и выбирай, что приготовить."]],
+  ["plan", ["План закупки", "Что повторяется в покупках и что можно взять с запасом."]],
+  ["stores", ["Магазины", "Способы получить чеки и историю покупок."]]
+]);
+const stores = [
+  { code: "vv", name: "ВкусВилл", tone: "vv", mark: "В", note: "История заказов через официальный доступ. Для расчёта по товарам добавь итоговый чек." },
+  { code: "magnit", name: "Магнит", tone: "magnit", mark: "М", note: "Добавляй электронные чеки, которые приходят после покупки." },
+  { code: "5ka", name: "Пятёрочка", tone: "five", mark: "5", note: "Добавляй электронные чеки из писем или сохранённых файлов." }
+];
+const demoItems = {
+  coffee: ["Кофе в зёрнах", .25, "кг", 449],
+  oats: ["Овсяные хлопья", .5, "кг", 126.9],
+  rice: ["Рис круглозёрный", .8, "кг", 174.5],
+  pasta: ["Макароны", .45, "кг", 113.4],
+  oil: ["Подсолнечное масло", .9, "л", 169],
+  milk: ["Молоко 3,2%", .93, "л", 103.5],
+  eggs: ["Яйца С1", 10, "шт", 115],
+  chicken: ["Куриное филе", .7, "кг", 349.7],
+  fish: ["Филе форели", .65, "кг", 739.9],
+  apple: ["Яблоки", 1.25, "кг", 212.5],
+  greens: ["Салат и зелень", .25, "кг", 229],
+  tomato: ["Помидоры", .75, "кг", 249],
+  curd: ["Творог 5%", .36, "кг", 218],
+  cheese: ["Твёрдый сыр", .4, "кг", 399.9],
+  bread: ["Хлеб", 1, "шт", 88],
+  yogurt: ["Натуральный йогурт", .5, "кг", 183]
+};
+const sampleOrder = (month, day, shop, products, index) => {
+  const items = products.map((key) => {
+    const [product, quantity, unit, paid] = demoItems[key];
+    return { product, name: product, quantity, unit, paid, food: true };
+  });
+  return {
+    id: `demo-${month}-${index}`, date: `${month}-${String(day).padStart(2, "0")}`,
+    store: stores[shop].name, channel: "онлайн", items,
+    total: Math.round(items.reduce((sum, item) => sum + item.paid, 0) * 100) / 100
+  };
+};
+const demoOrders = [
+  [2,0,["coffee","oats","curd","milk","eggs","apple","bread"]],
+  [5,1,["chicken","rice","oil","tomato","greens","cheese"]],
+  [7,2,["pasta","yogurt","apple","milk","bread"]],
+  [10,0,["coffee","fish","greens","tomato","cheese","eggs"]],
+  [13,1,["rice","chicken","yogurt","apple","milk"]],
+  [15,2,["oats","pasta","oil","eggs","bread","milk"]],
+  [18,0,["fish","curd","yogurt","greens","tomato","cheese"]],
+  [21,2,["rice","pasta","chicken","milk","apple","bread"]],
+  [23,1,["coffee","eggs","cheese","tomato","milk","yogurt"]],
+  [26,0,["curd","fish","greens","cheese","apple","bread"]],
+  [28,1,["oats","rice","oil","chicken","tomato","milk"]],
+  [30,2,["pasta","eggs","yogurt","apple","bread","cheese"]]
+].map(([day, shop, items], index) => sampleOrder("2026-11", day, shop, items, index));
+const demoStock = [
+  { product: "Яйца С1", status: "есть", note: "6 штук", observed_on: "2026-11-30" },
+  { product: "Помидоры", status: "есть", note: "2 штуки", observed_on: "2026-11-30" },
+  { product: "Молоко 3,2%", status: "заканчивается", note: "", observed_on: "2026-11-30" },
+  { product: "Кофе в зёрнах", status: "нет", note: "", observed_on: "2026-11-30" }
+];
+
+const today = new Date();
+const calendarKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+const state = {
+  month: local ? calendarKey(today) : "2026-11", orders: [], monthOptions: [], stock: [], connection: {},
+  search: "", filter: "", page: "", request: 0, error: ""
+};
+const dateText = (value) => shortDate.format(new Date(`${value}T12:00:00`));
+const monthTitle = (value) => monthFormat.format(new Date(`${value}-02T12:00:00`)).replace(/\s*г\.$/, "")
+  .replace(/^./u, (letter) => letter.toLocaleUpperCase("ru"));
+const storeDetails = (name) => stores.find((store) => store.name === name)
+  || { tone: "other", mark: (name || "•")[0] };
+const storeMark = (name) => {
+  const { tone, mark } = storeDetails(name);
+  return `<span class="store-mark ${tone}" aria-hidden="true">${escapeText(mark)}</span>`;
+};
+const empty = (message) => `<p class="empty">${escapeText(message)}</p>`;
+const link = (href, text) => `<a class="text-button" href="#${href}">${text} →</a>`;
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { ...options, cache: "no-store" });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Действие не завершилось.");
+  return data;
+}
+const send = (path, data) => api(path, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
+});
+
+function announce(message, error = false) {
+  $("announcement").textContent = message;
+  $("announcement").dataset.error = String(error);
+  $("announcement").hidden = !message;
+}
+function setFormStatus(form, message, error = false) {
+  const output = form.querySelector(".form-status");
+  output.textContent = message;
+  output.dataset.error = String(error);
+}
+function dialog(title, body) {
+  $("dialog-title").textContent = title;
+  $("dialog-content").innerHTML = body;
+  if (!$("dialog").open) $("dialog").showModal();
+}
+
+async function load() {
+  const request = ++state.request;
+  $("content").setAttribute("aria-busy", "true");
+  state.error = "";
+  try {
+    if (local) {
+      const data = await api(`/api/state?month=${encodeURIComponent(state.month)}`);
+      if (request !== state.request) return;
+      Object.assign(state, data);
+    } else {
+      const previous = demoOrders.slice(0, 7).map((order, index) =>
+        ({ ...order, date: order.date.replace("2026-11", "2026-10"), id: `demo-oct-${index}` }));
+      state.orders = [...demoOrders, ...previous].filter((order) => order.date.startsWith(state.month));
+      state.monthOptions = [...new Set([state.month, "2026-11", "2026-10", ...demoOrders.map((order) => order.date.slice(0, 7))])];
+      state.stock = demoStock;
+    }
+  } catch {
+    if (request !== state.request) return;
+    state.error = "Не удалось открыть журнал. Обнови страницу или перезапусти локальное приложение.";
+  }
+  if (request !== state.request) return;
+  $("content").setAttribute("aria-busy", "false");
+  draw();
+}
+
+function metric(title, value, subtitle, image, featured = false) {
+  return `<section class="metric${featured ? " featured" : ""}">
+    <p class="metric-label"><span class="metric-icon" data-icon>${icon(image)}</span>${title}</p>
+    <p class="metric-value">${value}</p><p class="metric-sub">${subtitle}</p></section>`;
+}
+
+const recentOrders = (orders) => [...orders].sort((a, b) => b.date.localeCompare(a.date));
+function orderRows(orders, message) {
+  if (!orders.length) return empty(message);
+  return orders.map((order) => `<button type="button" class="list-row" data-order="${escapeText(order.id)}">
+    <span class="row-leading">${storeMark(order.store)}<span><strong>${escapeText(order.store)}</strong>
+    <small>${dateText(order.date)} · ${order.items.length} поз.</small></span></span>
+    <span class="row-trailing"><strong>${money(order.total)}</strong>${icon("arrow")}</span>
+  </button>`).join("");
+}
+
+function productStats(orders) {
+  const products = new Map();
+  for (const order of orders) {
+    for (const item of order.items) {
+      if (item.food === false) continue;
+      const name = item.product || item.name;
+      const key = name.toLocaleLowerCase("ru");
+      if (!products.has(key)) products.set(key, { name, orders: new Set(), units: new Map() });
+      const product = products.get(key);
+      product.orders.add(order.id);
+      if (!item.unit || item.quantity == null) continue;
+      if (!product.units.has(item.unit)) product.units.set(item.unit, { quantity: 0, pairedQuantity: 0, paid: 0 });
+      const unit = product.units.get(item.unit);
+      unit.quantity += Number(item.quantity);
+      if (item.paid != null) {
+        unit.pairedQuantity += Number(item.quantity);
+        unit.paid += Number(item.paid);
+      }
+    }
+  }
+  return [...products.values()].sort((a, b) => b.orders.size - a.orders.size || a.name.localeCompare(b.name, "ru"));
+}
+function bulkProducts(products) {
+  return products.filter((p) => p.orders.size > 1 && /^(кофе|чай|рис|греч|макарон|овсян|сахар|мука|чечевиц|подсолнеч|оливков)/i.test(p.name));
+}
+function chart(orders) {
+  if (!orders.length) return empty("График появится после добавления чеков.");
+  const days = new Date(Number(state.month.slice(0, 4)), Number(state.month.slice(-2)), 0).getDate();
+  const bins = Array.from({ length: Math.ceil(days / 7) }, () => 0);
+  for (const order of orders) bins[Math.floor((Number(order.date.slice(8)) - 1) / 7)] += Number(order.total || 0);
+  const step = Math.max(1000, Math.ceil(Math.max(...bins) / 3000) * 1000);
+  const max = step * 3;
+  return `<div class="chart"><div class="axis" aria-hidden="true">${[max, 2 * step, step, 0].map((n) => `<span>${digits(n)} ₽</span>`).join("")}</div>
+    <div class="chart-plot">${bins.map((value, i) => {
+      const label = `${i * 7 + 1}–${Math.min(i * 7 + 7, days)}`;
+      return `<div class="column" role="img" aria-label="${label}: ${money(value)}" title="${money(value)}">
+          <div class="bar" style="height:${value ? Math.max(2, value / max * 100) : 0}%"></div>
+          <span class="chart-label" aria-hidden="true">${label}</span></div>`;
+    }).join("")}</div></div>`;
+}
+
+function storeBreakdown(orders) {
+  const sums = new Map();
+  orders.filter((order) => order.total != null).forEach((order) => sums.set(order.store, (sums.get(order.store) || 0) + Number(order.total)));
+  if (!sums.size) return empty("Здесь будет сравнение расходов по магазинам.");
+  const total = [...sums.values()].reduce((sum, number) => sum + number, 0);
+  return `<div class="store-summary">${[...sums].sort((a, b) => b[1] - a[1]).map(([name, value]) => `<div class="store-line ${storeDetails(name).tone}">
+    ${storeMark(name)}<div><strong>${escapeText(name)}</strong><div class="store-track"><span style="width:${total ? 100 * value / total : 0}%"></span></div></div>
+    <strong>${money(value)}</strong></div>`).join("")}</div>`;
+}
+
+function dashboard() {
+  const { orders } = state;
+  const known = orders.filter((order) => order.total != null);
+  const total = known.length ? known.reduce((sum, order) => sum + Number(order.total), 0) : null;
+  const products = productStats(orders);
+  const candidates = bulkProducts(products);
+  const planned = candidates.length ? candidates.slice(0, 3).map((product) => `<div class="list-row">
+    <span class="row-leading"><span><strong>${escapeText(product.name)}</strong><small>${product.orders.size} покупки за период</small></span></span>
+    <span class="pill">${[...product.units].map(([unit, row]) => `${digits(row.quantity)} ${escapeText(unit)}`).join(", ") || "Объём неизвестен"}</span></div>`).join("") : empty("После нескольких покупок здесь появятся продукты для запаса.");
+  return `<div class="metrics">
+    ${metric("Расходы за месяц", money(total), orders.length > known.length ? `Подтверждён итог ${known.length} из ${orders.length} чеков` : "По сохранённым чекам", "wallet", true)}
+    ${metric("Покупок", orders.length, "Чеков в журнале", "receipt")}
+    ${metric("Повторных продуктов", products.filter((product) => product.orders.size > 1).length, "В двух и более покупках", "repeat")}
+  </div>
+  <div class="layout">
+    <article class="card chart-card"><header class="card-header"><div><h2>Расходы по неделям</h2><p class="muted">Оплаченные суммы, ₽</p></div></header>${chart(known)}</article>
+    <article class="card"><header class="card-header"><div><h2>По магазинам</h2><p class="muted">Известные суммы за месяц</p></div></header>${storeBreakdown(orders)}</article>
+  </div>
+  <div class="layout">
+    <article class="card"><header class="card-header"><h2>Последние покупки</h2>${link("receipts", "Весь журнал")}</header>
+    ${orderRows(recentOrders(orders).slice(0, 4), "В этом месяце ещё нет чеков.")}</article>
+    <article class="card"><header class="card-header"><h2>Запас на месяц</h2>${link("plan", "Открыть план")}</header>${planned}</article>
+  </div>`;
+}
+
+function filteredOrders() {
+  const query = state.search.trim().toLocaleLowerCase("ru");
+  return recentOrders(state.orders).filter((order) =>
+    (!state.filter || order.store === state.filter) &&
+    (!query || [order.store, ...order.items.map((item) => item.name)].some((value) =>
+      String(value).toLocaleLowerCase("ru").includes(query))));
+}
+
+function journalView() {
+  const options = [...new Set(state.orders.map((order) => order.store))].sort();
+  return `<article class="card">
+    <div class="tools">
+      <input id="search" class="input" type="search" aria-label="Поиск по магазину или продукту" placeholder="Найти продукт или магазин" value="${escapeText(state.search)}">
+      <select id="shop-filter" class="input" aria-label="Магазин"><option value="">Все магазины</option>
+      ${options.map((name) => `<option value="${escapeText(name)}"${name === state.filter ? " selected" : ""}>${escapeText(name)}</option>`).join("")}</select>
+    </div><div id="order-results">${orderRows(filteredOrders(), "Чеки не найдены.")}</div>
+  </article>`;
+}
+
+function planView() {
+  const stats = productStats(state.orders);
+  const candidates = bulkProducts(stats);
+  const table = (products, message) => !products.length ? empty(message) : `<div class="table-frame"><table><thead><tr>
+    <th>Продукт</th><th>Куплено</th><th>Покупок</th><th>Цена за единицу</th></tr></thead><tbody>
+    ${products.map((p) => `<tr><td>${escapeText(p.name)}</td>
+     <td>${[...p.units].map(([unit, row]) => `${digits(row.quantity)} ${escapeText(unit)}`).join(", ") || "—"}</td><td>${p.orders.size}</td>
+     <td>${[...p.units].filter(([, row]) => row.pairedQuantity > 0).map(([unit, row]) => `${money(row.paid / row.pairedQuantity)} / ${escapeText(unit)}`).join(", ") || "—"}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  return `<div class="collection plan"><article class="card"><div>
+    <header class="card-header"><div><h2>Можно взять с запасом</h2><p class="muted">Объём купленного за выбранный месяц. Перед заказом сверяй остатки и итог с доставкой.</p></div></header>
+    ${table(candidates, "Добавь повторные покупки круп, кофе и других продуктов длительного хранения.")}</div></article>
+    <article class="card"><div><header class="card-header"><h2>Что докупить</h2></header>
+    ${state.stock.filter((item) => item.status !== "есть").map((item) => `<div class="list-row"><strong>${escapeText(item.product)}</strong><span class="pill low">${escapeText(item.status)}</span></div>`).join("") || empty("Отметь, что закончилось или заканчивается, в разделе «Что дома».")}</div></article></div>`;
+}
+
+function stockView() {
+  const confirmed = state.stock.filter((item) => item.status !== "нет" && (!local ||
+    (today - new Date(`${item.observed_on}T00:00:00`)) <= 48 * 60 * 60 * 1000));
+  const fridge = confirmed.map((item) => item.product.toLowerCase());
+  const recipes = [
+    { title: "Яйца с помидорами на сковороде", ingredients: [/яйц/, /помидор|томат/] },
+    { title: "Творожные оладьи", ingredients: [/творог/, /яйц/, /мука/] },
+    { title: "Овсянка на молоке", ingredients: [/овсян/, /молоко/] }
+  ].filter((meal) => meal.ingredients.every((ingredient) => fridge.some((name) => ingredient.test(name))));
+  return `<div class="layout"><article class="card"><header class="card-header"><h2>Остатки</h2>
+    <button class="button" data-action="stock">Добавить продукт</button></header>
+    ${state.stock.length ? state.stock.map((item) => `<button class="list-row" data-stock="${escapeText(item.product)}"><span class="row-leading"><span>
+    <strong>${escapeText(item.product)}</strong><small>${escapeText(item.note || "")}${item.note ? " · " : ""}${dateText(item.observed_on)}</small>
+    </span></span><span class="pill ${item.status === "есть" ? "good" : "low"}">${escapeText(item.status)}</span></button>`).join("")
+    : empty("Добавь продукты, которые сейчас есть дома.")}</article>
+    <article class="card"><header class="card-header"><h2>Что приготовить</h2></header>
+    ${recipes.length ? recipes.map((meal) => `<p class="list-row"><strong>${escapeText(meal.title)}</strong></p>`).join("")
+    : empty("Отметь актуальные остатки, чтобы подобрать блюда из того, что уже есть.")}</article></div>`;
+}
+
+function storesView() {
+  return `<div class="collection">${stores.map((store) => {
+    const connected = store.code === "vv" && state.connection.connected;
+    const receiptButton = `<button class="button" data-import="${store.code}">Добавить чек</button>`;
+    const controls = store.code !== "vv" ? receiptButton : connected
+      ? '<button class="button" data-action="sync">Синхронизировать</button><button class="button" data-action="connect">Переподключить</button>'
+      : '<button class="button" data-action="connect">Подключить</button>';
+    return `<article class="card"><div class="row-leading">${storeMark(store.name)}<div>
+      <h3>${store.name} ${connected ? '<span class="pill good">Подключён</span>' : ""}</h3>
+      <p class="muted">${store.note}</p>
+      ${connected ? `<p class="muted">Заказов в истории ${Number(state.connection.orders || 0)}.</p>` : ""}
+      </div></div><div class="dialog-actions">${controls}</div></article>`;
+  }).join("")}</div>`;
+}
+
+const views = { overview: dashboard, receipts: journalView, stock: stockView, plan: planView, stores: storesView };
+function draw() {
+  const requested = location.hash.slice(1);
+  state.page = Object.hasOwn(views, requested) ? requested : "overview";
+  const [title, description] = months[state.page];
+  $("page-title").textContent = title;
+  $("page-description").textContent = description;
+  $("period-label").hidden = !["overview", "receipts", "plan"].includes(state.page);
+  $("period").innerHTML = [...new Set([...state.monthOptions, state.month])].sort().reverse().map((month) =>
+    `<option value="${month}"${state.month === month ? " selected" : ""}>${monthTitle(month)}</option>`).join("");
+  document.querySelectorAll("[data-page]").forEach((element) => {
+    if (element.dataset.page === state.page) element.setAttribute("aria-current", "page");
+    else element.removeAttribute("aria-current");
+  });
+  $("content").innerHTML = state.error ? `<article class="card">${empty(state.error)}</article>` : views[state.page]();
+}
+
+function receiptDialog(code = "vv") {
+  if (!local) {
+    dialog("Добавить чек", '<p class="hint">В демоверсии можно добавить вымышленную покупку и посмотреть, как изменятся журнал и расходы. Свои чеки можно загрузить в локальном приложении.</p><div class="dialog-actions"><button class="button primary" data-action="demo-import">Добавить пример</button></div>');
+    return;
+  }
+  dialog("Добавить чек", `<p class="hint">Выбери JSON-чек или письмо EML с таким вложением.</p>
+    <form id="receipt-form"><label>Магазин<select class="input" name="store">${stores.map((s) => `<option value="${s.code}"${s.code === code ? " selected" : ""}>${s.name}</option>`).join("")}</select></label>
+    <label>Покупка<select class="input" name="channel"><option value="онлайн">Онлайн</option><option value="магазин">В магазине</option></select></label>
+    <label>Файл чека<input class="input" name="receipt" type="file" accept=".json,.eml" required></label>
+    <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Сохранить чек</button></div></form>`);
+}
+
+function showOrder(id) {
+  const order = state.orders.find((entry) => entry.id === id);
+  if (!order) return;
+  dialog(order.store, `<p class="hint">${dateText(order.date)} · ${escapeText(order.channel)} · ${money(order.total)}</p>
+    <div class="table-frame"><table><thead><tr><th>Товар</th><th>Количество</th><th>Оплачено</th></tr></thead><tbody>
+    ${order.items.map((item) => `<tr><td>${escapeText(item.name)}</td><td>${item.quantity != null ? `${digits(Number(item.quantity))} ${escapeText(item.unit)}` : "—"}</td><td>${money(item.paid)}</td></tr>`).join("")}
+    </tbody></table></div>`);
+}
+
+function stockDialog(item = {}) {
+  dialog("Отметить остаток", `<form id="stock-form"><label>Продукт<input class="input" name="product" required maxlength="120" value="${escapeText(item.product)}"></label>
+    <label>Сколько осталось<select class="input" name="status">${["есть", "заканчивается", "нет"].map((status) =>
+      `<option${status === item.status ? " selected" : ""}>${status}</option>`).join("")}</select></label>
+    <label>Уточнение<input class="input" name="note" maxlength="160" placeholder="Например, половина упаковки" value="${escapeText(item.note)}"></label>
+    <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`);
+}
+
+function connectDialog() {
+  if (!local) {
+    dialog("Подключить ВкусВилл", '<p class="hint">Подключение личного кабинета доступно в приложении на Mac. На этом сайте открыта демонстрация с вымышленными покупками.</p>');
+    return;
+  }
+  dialog("Подключить ВкусВилл", `<p class="hint"><a class="connection-link" href="https://vkusvill.ru/oauth/registration/" target="_blank" rel="noopener noreferrer">Зарегистрируй клиента у ВкусВилла</a>
+    с адресом возврата <code>http://127.0.0.1:8765/callback</code> и доступом к истории заказов.</p>
+    <form id="connection-form" autocomplete="off"><label>Client ID<input class="input" name="client_id" required maxlength="512"></label>
+    <label>Client Secret<input class="input" name="client_secret" type="password" required maxlength="512"></label>
+    <label class="check-label"><input type="checkbox" name="offline" checked> Запросить обновление доступа</label>
+    <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Продолжить во ВкусВилл</button></div></form>`);
+}
+
+async function handleSubmit(event) {
+  event.preventDefault();
+  const form = event.target;
+  const values = new FormData(form);
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  setFormStatus(form, "Обрабатываем…");
+  try {
+    if (form.id === "receipt-form") {
+      const file = values.get("receipt");
+      if (file.size > 10 * 1024 * 1024) throw new Error("Выбери файл размером до 10 МБ.");
+      const query = new URLSearchParams({ store: values.get("store"), channel: values.get("channel"), filename: file.name.split(".").at(-1) });
+      const result = await api(`/api/receipt?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      state.month = result.month;
+      location.hash = "receipts";
+      announce(result.added ? `Добавлено чеков: ${result.added}.` : "Этот чек уже есть в журнале.");
+    } else if (form.id === "stock-form") {
+      const item = Object.fromEntries(values);
+      item.product = item.product.trim();
+      item.note = item.note.trim();
+      if (!item.product) throw new Error("Введи название продукта.");
+      if (local) await send("/api/stock", item);
+      else {
+        const index = demoStock.findIndex((entry) => entry.product.toLowerCase() === item.product.toLowerCase());
+        const updated = { ...item, observed_on: "2026-11-30" };
+        if (index >= 0) demoStock[index] = updated;
+        else demoStock.push(updated);
+      }
+      announce("Остаток обновлён.");
+    } else if (form.id === "connection-form") {
+      const result = await send("/api/connect", Object.fromEntries(values));
+      form.reset();
+      location.assign(result.url);
+      return;
+    }
+    if (form.isConnected) $("dialog").close();
+    await load();
+  } catch (error) {
+    setFormStatus(form, error.message || "Действие не завершилось.", true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("add-receipt").addEventListener("click", () => receiptDialog());
+$("close-dialog").addEventListener("click", () => $("dialog").close());
+$("dialog-content").addEventListener("submit", handleSubmit);
+$("period").addEventListener("change", (event) => {
+  state.month = event.target.value;
+  state.filter = "";
+  load();
+});
+$("content").addEventListener("input", (event) => {
+  if (event.target.id !== "search") return;
+  state.search = event.target.value;
+  $("order-results").innerHTML = orderRows(filteredOrders(), "Чеки не найдены.");
+});
+$("content").addEventListener("change", (event) => {
+  if (event.target.id !== "shop-filter") return;
+  state.filter = event.target.value;
+  $("order-results").innerHTML = orderRows(filteredOrders(), "Чеки не найдены.");
+});
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.order) showOrder(button.dataset.order);
+  if (button.dataset.stock) stockDialog(state.stock.find((item) => item.product === button.dataset.stock));
+  if (button.dataset.import) receiptDialog(button.dataset.import);
+  const { action } = button.dataset;
+  if (action === "stock") stockDialog();
+  if (action === "connect") connectDialog();
+  if (action === "demo-import" && !local) {
+    const last = Number(new Date(Number(state.month.slice(0, 4)), Number(state.month.slice(-2)), 0).getDate());
+    demoOrders.push(sampleOrder(state.month, last, 2, ["rice", "milk", "apple"], demoOrders.length));
+    $("dialog").close();
+    announce("Пример чека добавлен.");
+    location.hash = "receipts";
+    load();
+  }
+  if (action === "sync" && local) {
+    button.disabled = true;
+    announce("Загружаем историю ВкусВилла…");
+    try {
+      const result = await send("/api/sync", {});
+      announce(`ВкусВилл: загружено заказов — ${result.count}.`);
+      await load();
+    } catch (error) {
+      announce(error.message, true);
+    } finally { button.disabled = false; }
+  }
+});
+window.addEventListener("hashchange", draw);
+$("workspace-title").textContent = local ? "На этом Mac" : "Демоверсия";
+$("workspace-description").textContent = local ? "Чеки хранятся на этом компьютере." : "Все суммы и покупки вымышлены.";
+const callbackStatus = new URLSearchParams(location.search).get("connection");
+if (local && callbackStatus) {
+  announce(callbackStatus === "done" ? "ВкусВилл подключён. История сохранена."
+    : callbackStatus === "saved" ? "Доступ сохранён. Историю можно попробовать загрузить ещё раз."
+    : "Подключение не завершилось. Проверь данные клиента и выбранные разрешения.", callbackStatus === "error");
+  history.replaceState(null, "", "/#stores");
+}
+draw();
+load();
