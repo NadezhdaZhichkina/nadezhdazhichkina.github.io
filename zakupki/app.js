@@ -13,7 +13,8 @@ const icons = {
   wallet: '<path d="M20 8H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h15V8ZM4 8l13-4 2 4m1 4h-5v3h5"/>',
   repeat: '<path d="M4 9h14l-3-3m5 9H6l3 3M5 9l-2 3m16 3 2-3"/>',
   arrow: '<path d="m10 5 7 7-7 7"/>',
-  close: '<path d="m6 6 12 12M18 6 6 18"/>'
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 document.querySelectorAll("[data-icon]").forEach((element) => { element.innerHTML = icon(element.dataset.icon); });
@@ -93,7 +94,7 @@ const demoStock = [
 const today = new Date();
 const calendarKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 const state = {
-  month: local ? calendarKey(today) : "2026-11", orders: [], monthOptions: [], stock: [], connection: {},
+  month: local ? calendarKey(today) : "2026-11", orders: [], monthOptions: [], stock: [], connection: {}, mail: {},
   search: "", filter: "", page: "", request: 0, error: ""
 };
 const dateText = (value) => shortDate.format(new Date(`${value}T12:00:00`));
@@ -307,7 +308,24 @@ function stockView() {
 }
 
 function storesView() {
-  return `<div class="collection">${stores.map((store) => {
+  const mail = state.mail;
+  const mailButtons = mail.connected
+    ? `<button class="button" data-action="mail-sync"${mail.busy ? " disabled" : ""}>${mail.busy ? "Проверяем почту…" : "Проверить сейчас"}</button>
+       <button class="button" data-action="mail-settings">Настройки</button>`
+    : '<button class="button primary" data-action="mail-settings">Подключить почту</button>';
+  const last = mail.last ? new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" }).format(new Date(mail.last)) : "";
+  const pending = mail.pendingCount ? `<article class="card mail-queue"><div><h3>Чеки, которые нужно проверить</h3>
+    <p class="muted">${Number(mail.pendingCount)} писем без всех данных для автоматического разбора. Показаны последние 20.</p>
+    ${mail.pending.map((item) => `<div class="list-row"><span><strong>${escapeText(item.store || "Магазин не определён")}</strong>
+      <small>${dateText(item.received_on)} · ${escapeText(item.formats)}</small></span>
+      ${item.link ? `<a href="${escapeText(item.link)}" target="_blank" rel="noopener noreferrer" class="text-button">Открыть чек ↗</a>` : ""}</div>`).join("")}</div></article>` : "";
+  return `<div class="collection">
+    <article class="card"><div class="row-leading"><span class="store-mark other">${icon("mail")}</span><div>
+      <h3>Чеки из почты ${mail.connected ? '<span class="pill good">Подключена</span>' : ""}</h3>
+      <p class="muted">${mail.connected ? escapeText(mail.provider) + (last ? ` · Последняя проверка ${escapeText(last)}` : "") : "Покупки из разных магазинов в одном журнале."}</p>
+      ${mail.error ? `<p class="form-status" data-error="true">${escapeText(mail.error)}</p>` : ""}
+    </div></div><div class="dialog-actions">${mailButtons}</div></article>
+    ${pending}${stores.map((store) => {
     const connected = store.code === "vv" && state.connection.connected;
     const receiptButton = `<button class="button" data-import="${store.code}">Добавить чек</button>`;
     const controls = store.code !== "vv" ? receiptButton : connected
@@ -380,6 +398,24 @@ function connectDialog() {
     <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Продолжить во ВкусВилл</button></div></form>`);
 }
 
+function mailDialog() {
+  if (!local) {
+    dialog("Подключить почту", '<p class="hint">Почта подключается в «Полке» на Mac. Электронные чеки будут попадать в журнал из выбранной папки, пока локальное приложение запущено.</p>');
+    return;
+  }
+  dialog("Подключить почту", `<p class="hint">Создай в почте папку «Чеки» и настрой правило для писем от магазинов. «Полка» проверяет эту папку каждые пять минут и не помечает письма прочитанными.</p>
+    <form id="mail-form" autocomplete="off">
+      <label>Почтовый сервис<select class="input" name="provider" id="mail-provider"><option value="yandex">Яндекс Почта</option><option value="mail">Почта Mail</option><option value="gmail">Gmail</option></select></label>
+      <label>Email<input class="input" name="address" type="email" placeholder="name@example.com" required maxlength="160"></label>
+      <label>Пароль приложения<input class="input" name="password" type="password" autocomplete="new-password" required maxlength="128"></label>
+      <p class="hint"><a class="connection-link" id="mail-help" href="https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/others" rel="noopener noreferrer" target="_blank">Как создать пароль приложения</a></p>
+      <label>Папка с чеками<input class="input" name="folder" value="Чеки" maxlength="120" required></label>
+      <label class="check-label"><input type="checkbox" name="dedicated" id="mail-dedicated"> Это отдельный ящик, сюда приходят только чеки</label>
+      <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Подключить и загрузить чеки</button>
+      ${state.mail.connected ? '<button class="button" type="button" data-action="mail-disconnect">Отключить</button>' : ""}</div>
+    </form>`);
+}
+
 async function handleSubmit(event) {
   event.preventDefault();
   const form = event.target;
@@ -414,6 +450,10 @@ async function handleSubmit(event) {
       form.reset();
       location.assign(result.url);
       return;
+    } else if (form.id === "mail-form") {
+      await send("/api/mail/connect", Object.fromEntries(values));
+      form.reset();
+      announce("Почта подключена. «Полка» загружает чеки за последний месяц.");
     }
     if (form.isConnected) $("dialog").close();
     await load();
@@ -427,6 +467,18 @@ async function handleSubmit(event) {
 $("add-receipt").addEventListener("click", () => receiptDialog());
 $("close-dialog").addEventListener("click", () => $("dialog").close());
 $("dialog-content").addEventListener("submit", handleSubmit);
+$("dialog-content").addEventListener("change", (event) => {
+  if (event.target.id === "mail-provider") {
+    $("mail-help").href = {
+      yandex: "https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/others",
+      mail: "https://help.mail.ru/mail/faq/password/external/",
+      gmail: "https://support.google.com/accounts/answer/185833?hl=ru"
+    }[event.target.value];
+  }
+  if (event.target.id === "mail-dedicated") {
+    event.target.form.elements.folder.disabled = event.target.checked;
+  }
+});
 $("period").addEventListener("change", (event) => {
   state.month = event.target.value;
   state.filter = "";
@@ -451,6 +503,20 @@ document.addEventListener("click", async (event) => {
   const { action } = button.dataset;
   if (action === "stock") stockDialog();
   if (action === "connect") connectDialog();
+  if (action === "mail-settings") mailDialog();
+  if (action === "mail-sync" || action === "mail-disconnect") {
+    button.disabled = true;
+    try {
+      const disconnect = action === "mail-disconnect";
+      await send(disconnect ? "/api/mail/disconnect" : "/api/mail/sync", {});
+      if (disconnect) $("dialog").close();
+      announce(disconnect ? "Почта отключена. Сохранённые чеки остались в журнале." : "Проверяем новые письма с чеками.");
+      await load();
+    } catch (error) {
+      if (action === "mail-disconnect") setFormStatus(button.form, error.message, true);
+      else announce(error.message, true);
+    } finally { button.disabled = false; }
+  }
   if (action === "demo-import" && !local) {
     const last = Number(new Date(Number(state.month.slice(0, 4)), Number(state.month.slice(-2)), 0).getDate());
     demoOrders.push(sampleOrder(state.month, last, 2, ["rice", "milk", "apple"], demoOrders.length));
@@ -483,3 +549,7 @@ if (local && callbackStatus) {
 }
 draw();
 load();
+if (local) setInterval(() => {
+  if (state.page === "stores" && state.mail.connected && !$("dialog").open && !document.hidden &&
+      !document.activeElement?.matches("[data-action]")) load();
+}, 7000);

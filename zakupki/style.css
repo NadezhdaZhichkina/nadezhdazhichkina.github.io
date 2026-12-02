@@ -120,6 +120,9 @@ td:first-child { font-weight: 650; }
 .collection { display: grid; gap: 12px; }
 .collection .card { display: flex; align-items: center; justify-content: space-between; gap: 13px; }
 .collection.plan .card { display: block; }
+.collection .mail-queue { display: block; }
+.mail-queue .list-row:first-of-type { margin-top: 12px; }
+.mail-queue .list-row small { display: block; color: var(--quiet); margin-top: 4px; }
 .collection p { margin-top: 5px; }
 .toolbar-note { margin: 2px 0 15px; }
 .announcement { margin-bottom: 15px; padding: 11px 14px; background: #e6eee3; color: #304d36; border-radius: 10px; font-size: 13px; }
