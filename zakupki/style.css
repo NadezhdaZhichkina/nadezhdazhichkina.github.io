@@ -103,6 +103,8 @@ button.list-row:hover { background: #fbf7f3; }
 .row-leading strong, .row-trailing strong { display: block; font-size: 13px; }
 .row-trailing strong { white-space: nowrap; }
 .row-leading small, .row-trailing small { display: block; font-size: 11px; color: var(--quiet); margin-top: 2px; }
+.row-trailing { flex-shrink: 0; text-align: right; }
+.row-leading .order-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .row-trailing svg { color: #7f7078; width: 14px; height: 14px; }
 .empty { padding: 18px 0; color: var(--quiet); font-size: 13px; line-height: 1.55; }
 .empty .button { margin-top: 12px; }
@@ -117,9 +119,14 @@ table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13p
 th { font-weight: 650; color: var(--quiet); background: #f8f4ef; font-size: 12px; }
 td, th { padding: 11px 10px; border-bottom: 1px solid #eee8e3; }
 td:first-child { font-weight: 650; }
+.product-table tbody th { color: var(--ink); background: transparent; font-size: inherit; }
+td small { display: block; color: var(--quiet); margin-top: 3px; }
 .collection { display: grid; gap: 12px; }
 .collection .card { display: flex; align-items: center; justify-content: space-between; gap: 13px; }
 .collection.plan .card { display: block; }
+.collection .mail-card { display: block; }
+.mail-address { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.mail-address strong { min-width: 0; overflow-wrap: anywhere; user-select: all; }
 .collection .mail-queue { display: block; }
 .mail-queue .list-row:first-of-type { margin-top: 12px; }
 .mail-queue .list-row small { display: block; color: var(--quiet); margin-top: 4px; }
@@ -165,7 +172,7 @@ dialog::backdrop { background: #30232e66; }
   .brand-mark svg { width: 19px; height: 19px; }
   .brand strong { font-size: 21px; }
   .brand small { margin-top: 3px; }
-  .sidebar nav { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+  .sidebar nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
   .sidebar nav a { flex-direction: column; justify-content: center; min-height: 52px; padding: 5px 2px; font-size: 10px; gap: 4px; white-space: normal; text-align: center; }
   .sidebar nav svg { width: 15px; height: 15px; }
   .workspace-note { margin: 8px 0 0; background: transparent; border: 0; padding: 0; }

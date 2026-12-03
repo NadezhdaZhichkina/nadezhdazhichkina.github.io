@@ -28,10 +28,13 @@ const rubles = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const cash = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (value) => value == null ? "—" : `${(Number.isInteger(Number(value)) ? rubles : cash).format(Number(value))} ₽`;
 const digits = (value) => rubles.format(value);
+const volume = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const quantityText = (value, unit) => `${volume.format(value)} ${escapeText(unit)}`;
 const local = location.protocol === "http:" && location.hostname === "127.0.0.1" && location.port === "8765";
 const months = Object.fromEntries([
   ["overview", ["Обзор покупок", "Расходы семьи, любимые продукты и покупки за выбранный месяц."]],
   ["receipts", ["Журнал покупок", "Чеки из магазинов и завершённые заказы в одном месте."]],
+  ["products", ["Что купили за месяц", "Количество, расходы и частота покупок по каждому продукту."]],
   ["stock", ["Что дома", "Уточняй остатки и выбирай, что приготовить."]],
   ["plan", ["План закупки", "Что повторяется в покупках и что можно взять с запасом."]],
   ["stores", ["Магазины", "Способы получить чеки и историю покупок."]]
@@ -95,7 +98,7 @@ const today = new Date();
 const calendarKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 const state = {
   month: local ? calendarKey(today) : "2026-11", orders: [], monthOptions: [], stock: [], connection: {}, mail: {},
-  search: "", filter: "", page: "", request: 0, error: ""
+  search: "", filter: "", productSearch: "", page: "", request: 0, error: ""
 };
 const dateText = (value) => shortDate.format(new Date(`${value}T12:00:00`));
 const monthTitle = (value) => monthFormat.format(new Date(`${value}-02T12:00:00`)).replace(/\s*г\.$/, "")
@@ -171,8 +174,9 @@ function orderRows(orders, message) {
   if (!orders.length) return empty(message);
   return orders.map((order) => `<button type="button" class="list-row" data-order="${escapeText(order.id)}">
     <span class="row-leading">${storeMark(order.store)}<span><strong>${escapeText(order.store)}</strong>
-    <small>${dateText(order.date)} · ${order.items.length} поз.</small></span></span>
-    <span class="row-trailing"><strong>${money(order.total)}</strong>${icon("arrow")}</span>
+    <small>${dateText(order.date)} · ${order.items.length} поз.</small>
+    ${state.page === "receipts" ? `<small class="order-preview">${order.items.filter((item) => !item.needsName).slice(0, 3).map((item) => escapeText(item.name)).join(" · ")}</small>` : ""}</span></span>
+    <span class="row-trailing"><span><strong>${money(order.total)}</strong>${state.page === "receipts" ? "<small>Состав покупки</small>" : ""}</span>${icon("arrow")}</span>
   </button>`).join("");
 }
 
@@ -180,13 +184,17 @@ function productStats(orders) {
   const products = new Map();
   for (const order of orders) {
     for (const item of order.items) {
-      if (item.food === false) continue;
+      if (item.food === false || item.needsName) continue;
       const name = item.product || item.name;
-      const key = name.toLocaleLowerCase("ru");
-      if (!products.has(key)) products.set(key, { name, orders: new Set(), units: new Map() });
+      const key = name.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
+      if (!products.has(key)) products.set(key, { name, orders: new Set(), units: new Map(), missing: 0, spent: null });
       const product = products.get(key);
       product.orders.add(order.id);
-      if (!item.unit || item.quantity == null) continue;
+      if (item.paid != null) product.spent = (product.spent ?? 0) + Number(item.paid);
+      if (!item.unit || item.quantity == null) {
+        product.missing++;
+        continue;
+      }
       if (!product.units.has(item.unit)) product.units.set(item.unit, { quantity: 0, pairedQuantity: 0, paid: 0 });
       const unit = product.units.get(item.unit);
       unit.quantity += Number(item.quantity);
@@ -200,6 +208,32 @@ function productStats(orders) {
 }
 function bulkProducts(products) {
   return products.filter((p) => p.orders.size > 1 && /^(кофе|чай|рис|греч|макарон|овсян|сахар|мука|чечевиц|подсолнеч|оливков)/i.test(p.name));
+}
+function productAmounts(product) {
+  const amounts = [...product.units].map(([unit, row]) => quantityText(row.quantity, unit)).join(" · ");
+  return amounts
+    ? `${amounts}${product.missing ? `<small>Без количества: ${product.missing} поз.</small>` : ""}`
+    : "Количество неизвестно";
+}
+
+function productRows(products) {
+  const query = state.productSearch.trim().toLocaleLowerCase("ru");
+  return products.filter((p) => p.name.toLocaleLowerCase("ru").includes(query)).map((p) =>
+    `<tr><th scope="row">${escapeText(p.name)}</th><td>${productAmounts(p)}</td>
+      <td>${p.orders.size}</td><td>${money(p.spent)}</td></tr>`).join("")
+    || '<tr><td colspan="4">Продукты не найдены.</td></tr>';
+}
+
+function productsView() {
+  if (!state.orders.length) return `<article class="card">${empty("Добавь чеки за этот месяц, чтобы увидеть продукты.")}</article>`;
+  const missingNames = state.orders.flatMap((order) => order.items).filter((item) => item.needsName).length;
+  return `<article class="card">
+    <div class="tools"><input type="search" class="input" id="product-search" aria-label="Найти продукт" placeholder="Найти продукт" value="${escapeText(state.productSearch)}"></div>
+    ${missingNames ? `<p class="muted toolbar-note">Позиций без распознанного названия: ${missingNames}. Их можно уточнить в <a class="connection-link" href="#receipts">журнале покупок</a>.</p>` : ""}
+    <div class="table-frame"><table class="product-table"><thead><tr>
+      <th scope="col">Продукт</th><th scope="col">Куплено</th><th scope="col">Покупок</th><th scope="col">Оплачено</th>
+    </tr></thead><tbody id="product-results">${productRows(productStats(state.orders))}</tbody></table></div>
+  </article>`;
 }
 function chart(orders) {
   if (!orders.length) return empty("График появится после добавления чеков.");
@@ -235,7 +269,7 @@ function dashboard() {
   const candidates = bulkProducts(products);
   const planned = candidates.length ? candidates.slice(0, 3).map((product) => `<div class="list-row">
     <span class="row-leading"><span><strong>${escapeText(product.name)}</strong><small>${product.orders.size} покупки за период</small></span></span>
-    <span class="pill">${[...product.units].map(([unit, row]) => `${digits(row.quantity)} ${escapeText(unit)}`).join(", ") || "Объём неизвестен"}</span></div>`).join("") : empty("После нескольких покупок здесь появятся продукты для запаса.");
+    <span class="pill">${[...product.units].map(([unit, row]) => quantityText(row.quantity, unit)).join(", ") || "Объём неизвестен"}</span></div>`).join("") : empty("После нескольких покупок здесь появятся продукты для запаса.");
   return `<div class="metrics">
     ${metric("Расходы за месяц", money(total), orders.length > known.length ? `Подтверждён итог ${known.length} из ${orders.length} чеков` : "По сохранённым чекам", "wallet", true)}
     ${metric("Покупок", orders.length, "Чеков в журнале", "receipt")}
@@ -277,7 +311,7 @@ function planView() {
   const table = (products, message) => !products.length ? empty(message) : `<div class="table-frame"><table><thead><tr>
     <th>Продукт</th><th>Куплено</th><th>Покупок</th><th>Цена за единицу</th></tr></thead><tbody>
     ${products.map((p) => `<tr><td>${escapeText(p.name)}</td>
-     <td>${[...p.units].map(([unit, row]) => `${digits(row.quantity)} ${escapeText(unit)}`).join(", ") || "—"}</td><td>${p.orders.size}</td>
+     <td>${productAmounts(p)}</td><td>${p.orders.size}</td>
      <td>${[...p.units].filter(([, row]) => row.pairedQuantity > 0).map(([unit, row]) => `${money(row.paid / row.pairedQuantity)} / ${escapeText(unit)}`).join(", ") || "—"}</td></tr>`).join("")}
     </tbody></table></div>`;
   return `<div class="collection plan"><article class="card"><div>
@@ -312,7 +346,7 @@ function storesView() {
   const mailButtons = mail.connected
     ? `<button class="button" data-action="mail-sync"${mail.busy ? " disabled" : ""}>${mail.busy ? "Проверяем почту…" : "Проверить сейчас"}</button>
        <button class="button" data-action="mail-settings">Настройки</button>`
-    : '<button class="button primary" data-action="mail-settings">Подключить почту</button>';
+    : '<button class="button primary" data-action="mail-settings">Подключить ящик для чеков</button>';
   const last = mail.last ? new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" }).format(new Date(mail.last)) : "";
   const pending = mail.pendingCount ? `<article class="card mail-queue"><div><h3>Чеки, которые нужно проверить</h3>
     <p class="muted">${Number(mail.pendingCount)} писем без всех данных для автоматического разбора. Показаны последние 20.</p>
@@ -320,19 +354,25 @@ function storesView() {
       <small>${dateText(item.received_on)} · ${escapeText(item.formats)}</small></span>
       ${item.link ? `<a href="${escapeText(item.link)}" target="_blank" rel="noopener noreferrer" class="text-button">Открыть чек ↗</a>` : ""}</div>`).join("")}</div></article>` : "";
   return `<div class="collection">
-    <article class="card"><div class="row-leading"><span class="store-mark other">${icon("mail")}</span><div>
-      <h3>Чеки из почты ${mail.connected ? '<span class="pill good">Подключена</span>' : ""}</h3>
-      <p class="muted">${mail.connected ? escapeText(mail.provider) + (last ? ` · Последняя проверка ${escapeText(last)}` : "") : "Один ящик для чеков из разных магазинов. Личные ящики подключать не нужно."}</p>
-      ${mail.error ? `<p class="form-status" data-error="true">${escapeText(mail.error)}</p>` : ""}
-    </div></div><div class="dialog-actions">${mailButtons}</div></article>
-    ${mail.forwardTo ? `<article class="card"><div><h3>Адрес для пересылки</h3><p class="muted">${escapeText(mail.forwardTo)}</p>
-      <p class="muted">Укажи этот адрес в фильтре по отправителю и теме письма с чеком.</p>
+    <article class="card mail-card">
+      <header class="card-header"><div class="row-leading"><span class="store-mark other">${icon("mail")}</span>
+        <h2>Адрес для пересылки чеков</h2></div>
+        ${mail.connected ? '<span class="pill good">Подключена</span>' : ""}</header>
+      ${mail.forwardTo ? `<div class="mail-address">
+        <strong id="receipt-forward-address">${escapeText(mail.forwardTo)}</strong>
+        <button class="button primary" type="button" data-action="mail-copy">Скопировать адрес</button></div>
+      <p class="muted">Пересылай сюда чеки из всех магазинов. «Полка» определит магазин по данным чека и письма.</p>
       <p class="hint">Как настроить фильтр в
         <a class="connection-link" href="https://yandex.ru/support/yandex-360/customers/mail/ru/web/preferences/filters/forwarding" target="_blank" rel="noopener noreferrer">Яндекс Почте</a>,
         <a class="connection-link" href="https://help.mail.ru/mail/letters/sorting/filters/" target="_blank" rel="noopener noreferrer">Почте Mail</a>
         или <a class="connection-link" href="https://support.google.com/mail/answer/10957?hl=ru" target="_blank" rel="noopener noreferrer">Gmail</a>.
-      </p></div>
-      <button class="button" data-action="mail-copy">Скопировать адрес</button></article>` : ""}
+      </p>` : `<p class="muted">${local
+        ? "Адрес появится здесь после подключения отдельного ящика для чеков. Из своей почты пересылай сюда только чеки."
+        : "В рабочей «Полке» адрес появляется после подключения ящика для чеков на Mac."}</p>`}
+      ${mail.connected && last ? `<p class="muted">Последняя проверка ${escapeText(last)}</p>` : ""}
+      ${mail.error ? `<p class="form-status" data-error="true">${escapeText(mail.error)}</p>` : ""}
+      <div class="dialog-actions">${mailButtons}</div>
+    </article>
     <article class="card"><div><h3>Старые чеки</h3><p class="muted">Перешли выбранные письма на адрес для чеков или добавь сохранённые письма пачкой.</p></div>
       <div class="dialog-actions"><button class="button" data-action="mail-archive">Добавить старые письма</button>
       ${mail.connected ? `<button class="button" data-action="mail-history"${mail.busy ? " disabled" : ""}>Проверить весь ящик</button>` : ""}</div></article>
@@ -350,14 +390,14 @@ function storesView() {
   }).join("")}</div>`;
 }
 
-const views = { overview: dashboard, receipts: journalView, stock: stockView, plan: planView, stores: storesView };
+const views = { overview: dashboard, receipts: journalView, products: productsView, stock: stockView, plan: planView, stores: storesView };
 function draw() {
   const requested = location.hash.slice(1);
   state.page = Object.hasOwn(views, requested) ? requested : "overview";
   const [title, description] = months[state.page];
   $("page-title").textContent = title;
   $("page-description").textContent = description;
-  $("period-label").hidden = !["overview", "receipts", "plan"].includes(state.page);
+  $("period-label").hidden = !["overview", "receipts", "products", "plan"].includes(state.page);
   $("period").innerHTML = [...new Set([...state.monthOptions, state.month])].sort().reverse().map((month) =>
     `<option value="${month}"${state.month === month ? " selected" : ""}>${monthTitle(month)}</option>`).join("");
   document.querySelectorAll("[data-page]").forEach((element) => {
@@ -377,7 +417,7 @@ function selectJournalMonth(month) {
 }
 
 async function openImportedOrder(result, savedMessage, existingMessage) {
-  if (!(result.added > 0 || result.unchanged > 0) || !result.month || !result.orderId) {
+  if (!(result.added > 0 || result.unchanged > 0 || result.replaced > 0) || !result.month || !result.orderId) {
     throw new Error("Сохранение покупки не подтверждено. Обнови вкладку и попробуй снова.");
   }
   selectJournalMonth(result.month);
@@ -387,22 +427,23 @@ async function openImportedOrder(result, savedMessage, existingMessage) {
     announce("Не удалось показать покупку в журнале. Обнови страницу и проверь выбранный месяц.", true);
     return;
   }
-  announce(result.added > 0 ? savedMessage : existingMessage);
+  announce(result.added > 0 || result.replaced > 0 ? savedMessage : existingMessage);
   showOrder(result.orderId);
 }
 
-function receiptDialog(code = "") {
+function receiptDialog(code = "", existing = null) {
   if (!local) {
     dialog("Добавить чек", '<p class="hint">В локальной «Полке» можно выбрать файл или вставить скриншот чека без регистрации. Здесь можно попробовать на вымышленной покупке.</p><div class="dialog-actions"><button class="button primary" data-action="demo-import">Добавить пример</button></div>');
     return;
   }
-  dialog("Добавить чек", `<form id="receipt-form" data-store="${escapeText(code)}">
+  dialog(existing ? "Заново прочитать состав" : "Добавить чек", `<form id="receipt-form" data-store="${escapeText(code)}" data-edit="${escapeText(existing?.id)}">
     <div class="receipt-drop">
       <span class="store-mark" aria-hidden="true">${icon("receipt")}</span>
       <h3>Перетащи чек сюда</h3>
-      <p class="hint">Один чек или несколько скриншотов одного заказа. Можно вставить скриншот через ⌘V.</p>
+      <p class="hint">${existing ? "Выбери снимки, на которых видны названия и количество товаров этой покупки."
+    : "Один чек или несколько скриншотов одного заказа. Можно вставить скриншот через ⌘V."}</p>
       <button class="button primary" type="button" data-action="pick-receipt">Выбрать файлы</button>
-      <input type="file" name="receipt" accept=".json,.eml,.pdf,.jpg,.jpeg,.png,.heic,.webp" multiple hidden>
+      <input type="file" name="receipt" accept="${existing ? "" : ".json,.eml,.pdf,"}.jpg,.jpeg,.png,.heic,.webp" multiple hidden>
     </div>
     <p class="hint">«Полка» читает выбранный файл на Mac. В журнале сохраняются данные покупки, исходный файл туда не копируется.</p>
     <div class="receipt-store" hidden>
@@ -416,7 +457,8 @@ function receiptDialog(code = "") {
 
 async function importSelectedFiles(form, selection) {
   const files = [...(selection ?? [])];
-  if (files.length < 2) {
+  if (!files.length) return;
+  if (files.length < 2 && !form.dataset.edit) {
     await importChosenReceipt(form, files[0]);
     return;
   }
@@ -441,7 +483,19 @@ async function importSelectedFiles(form, selection) {
   try {
     const query = new URLSearchParams({ store: form.dataset.store });
     const result = await api(`/api/order/scan?${query}`, { method: "POST", body: payload });
-    if (form.isConnected && $("dialog").open) orderDialog(result.review);
+    if (form.isConnected && $("dialog").open) {
+      const existing = state.orders.find((order) => order.id === form.dataset.edit);
+      if (form.dataset.edit && !existing) throw new Error("Покупка не найдена. Открой её снова в журнале.");
+      const draft = result.review;
+      if (existing && existing.id !== `snapshot:${draft.fingerprint}`) {
+        const shop = stores.find((store) => store.code === draft.store);
+        if ((draft.date && draft.date !== existing.date) || (shop && shop.name !== existing.store)) {
+          throw new Error("На снимках другая дата или другой магазин. Выбери скриншоты этой покупки.");
+        }
+      }
+      if (existing && !draft.items.length) throw new Error("На снимках не удалось прочитать товары. Выбери снимки состава заказа.");
+      orderDialog(draft, existing);
+    }
   } catch (error) {
     setFormStatus(form, error.message || "Не удалось прочитать скриншоты.", true);
   } finally {
@@ -510,7 +564,7 @@ function orderItemRow(item = {}) {
   const units = ["", "шт", "кг", "л"];
   return `<div class="order-item">
     <label class="order-name">Товар<input class="input" name="name" maxlength="140" required value="${escapeText(item.name)}"></label>
-    <label>Количество<input class="input" name="quantity" inputmode="decimal" value="${escapeText(item.quantity)}"></label>
+    <label>Количество<input class="input" name="quantity" inputmode="decimal" placeholder="Неизвестно" value="${escapeText(item.quantity)}"></label>
     <label>Ед. изм.<select class="input" name="unit">${units.map((unit) =>
       `<option value="${unit}"${unit === item.unit ? " selected" : ""}>${unit || "—"}</option>`).join("")}</select></label>
     <label>Сумма, ₽<input class="input" name="paid" inputmode="decimal" value="${escapeText(item.paid)}"></label>
@@ -518,22 +572,26 @@ function orderItemRow(item = {}) {
   </div>`;
 }
 
-function orderDialog(draft) {
-  dialog("Проверить заказ", `<p class="hint">${draft.pages > 1 ? `Скриншотов в этом заказе: ${Number(draft.pages)}. ` : ""}Сверь дату, товары и сумму списания.</p>
+function orderDialog(draft, existing = null) {
+  const missing = draft.items.filter((item) => !item.quantity).length;
+  dialog(existing ? "Уточнить состав покупки" : "Проверить заказ", `<p class="hint">${draft.pages > 1 ? `Скриншотов в этом заказе: ${Number(draft.pages)}. ` : ""}${existing
+    ? `${escapeText(existing.store)} · ${dateText(existing.date)} · ${money(existing.total)}` : "Сверь дату, товары и сумму списания."}</p>
     <form id="order-form">
-      <input type="hidden" name="fingerprint" value="${escapeText(draft.fingerprint)}">
-      <div class="order-fields">
+      <input type="hidden" name="fingerprint" value="${escapeText(existing ? existing.id.slice("snapshot:".length) : draft.fingerprint)}">
+      ${existing ? `<input type="hidden" name="revision" value="${escapeText(existing.revision)}">` : `<div class="order-fields">
         <label>Магазин<select class="input" name="store" required><option value="">Выбери магазин</option>
           ${[...stores, { code: "other", name: "Другой магазин" }].map((store) =>
             `<option value="${store.code}"${store.code === draft.store ? " selected" : ""}>${store.name}</option>`).join("")}</select></label>
         <label>Дата покупки<input class="input" type="date" name="date" required value="${escapeText(draft.date)}"></label>
         <label>Списано за заказ, ₽<input class="input" name="total" inputmode="decimal" required value="${escapeText(draft.total)}"></label>
       </div>
-      ${draft.totalHint ? `<p class="hint">${escapeText(draft.totalHint)}</p>` : ""}
+      ${draft.totalHint ? `<p class="hint">${escapeText(draft.totalHint)}</p>` : ""}`}
+      ${!draft.items.length ? '<p class="hint">Товары не распознаны. Добавь их вручную или загрузи скриншот состава заказа.</p>'
+    : missing ? `<p class="hint">Без количества: ${missing} поз. Укажи количество, если оно видно на чеке.</p>` : ""}
       <div id="order-items">${(draft.items.length ? draft.items : [{}]).map(orderItemRow).join("")}</div>
       <div><button class="button" type="button" data-action="add-order-item">Добавить товар</button></div>
-      <label class="check-label"><input type="checkbox" name="confirmed" required> Заказ получен, сумма окончательная</label>
-      <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Сохранить покупку</button></div>
+      ${existing ? "" : '<label class="check-label"><input type="checkbox" name="confirmed" required> Заказ получен, сумма окончательная</label>'}
+      <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">${existing ? "Сохранить состав" : "Сохранить покупку"}</button></div>
     </form>`);
 }
 
@@ -542,8 +600,12 @@ function showOrder(id) {
   if (!order) return;
   dialog(order.store, `<p class="hint">${dateText(order.date)} · ${escapeText(order.channel)} · ${money(order.total)}</p>
     <div class="table-frame"><table><thead><tr><th>Товар</th><th>Количество</th><th>Оплачено</th></tr></thead><tbody>
-    ${order.items.map((item) => `<tr><td>${escapeText(item.name)}</td><td>${item.quantity != null ? `${digits(Number(item.quantity))} ${escapeText(item.unit)}` : "—"}</td><td>${money(item.paid)}</td></tr>`).join("")}
-    </tbody></table></div>`);
+    ${order.items.map((item) => `<tr><td>${item.needsName ? "Название не распознано" : escapeText(item.name)}</td>
+      <td>${item.quantity != null ? quantityText(item.quantity, item.unit) : "Неизвестно"}</td><td>${money(item.paid)}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${order.revision ? `<div class="dialog-actions">
+      <button class="button primary" type="button" data-edit-order="${escapeText(order.id)}">Уточнить состав</button>
+      <button class="button" type="button" data-rescan-order="${escapeText(order.id)}">Заново прочитать скриншоты</button></div>` : ""}`);
 }
 
 function stockDialog(item = {}) {
@@ -616,11 +678,14 @@ async function handleSubmit(event) {
         if (quantity && !unit) throw new Error("Выбери единицу измерения для указанного количества.");
         return { name: get("name"), quantity, unit, paid: readAmount(get("paid")) };
       });
+      const purchase = values.get("revision") ? { revision: values.get("revision"), confirmed: true } : {
+        store: values.get("store"), date: values.get("date"), total: readAmount(values.get("total")),
+        confirmed: values.get("confirmed") === "on"
+      };
       const result = await send("/api/order/confirm", {
-        fingerprint: values.get("fingerprint"), store: values.get("store"), date: values.get("date"),
-        total: readAmount(values.get("total")), confirmed: values.get("confirmed") === "on", items
+        fingerprint: values.get("fingerprint"), ...purchase, items
       });
-      await openImportedOrder(result, "Покупка по скриншоту добавлена.",
+      await openImportedOrder(result, result.replaced ? "Состав покупки обновлён." : "Покупка по скриншоту добавлена.",
         "Заказ уже был в журнале. Показана сохранённая покупка.");
       return;
     } else if (form.id === "stock-form") {
@@ -644,7 +709,8 @@ async function handleSubmit(event) {
     } else if (form.id === "mail-form") {
       await send("/api/mail/connect", Object.fromEntries(values));
       form.reset();
-      announce("Почта подключена. «Полка» загружает чеки за последний месяц.");
+      location.hash = "stores";
+      announce("Почта подключена. Скопируй адрес для пересылки чеков.");
     } else if (form.id === "archive-form") {
       const emails = values.getAll("emails");
       const result = { added: 0, pending: 0, failed: 0, found: 0, month: "" };
@@ -713,7 +779,7 @@ document.addEventListener("paste", (event) => {
   const image = [...(event.clipboardData?.files ?? [])].find((file) => file.type.startsWith("image/"));
   if (!image) return;
   event.preventDefault();
-  importChosenReceipt(form, new File([image], "скриншот." + (image.type === "image/jpeg" ? "jpg" : image.type.split("/")[1]), { type: image.type }));
+  importSelectedFiles(form, [new File([image], "скриншот." + (image.type === "image/jpeg" ? "jpg" : image.type.split("/")[1]), { type: image.type })]);
 });
 $("period").addEventListener("change", (event) => {
   state.month = event.target.value;
@@ -721,6 +787,11 @@ $("period").addEventListener("change", (event) => {
   load();
 });
 $("content").addEventListener("input", (event) => {
+  if (event.target.id === "product-search") {
+    state.productSearch = event.target.value;
+    $("product-results").innerHTML = productRows(productStats(state.orders));
+    return;
+  }
   if (event.target.id !== "search") return;
   state.search = event.target.value;
   $("order-results").innerHTML = orderRows(filteredOrders(), "Чеки не найдены.");
@@ -734,6 +805,14 @@ document.addEventListener("click", async (event) => {
   const button = event.target.closest("button");
   if (!button) return;
   if (button.dataset.order) showOrder(button.dataset.order);
+  if (button.dataset.editOrder || button.dataset.rescanOrder) {
+    const order = state.orders.find((entry) => entry.id === (button.dataset.editOrder || button.dataset.rescanOrder));
+    if (order && button.dataset.editOrder) {
+      orderDialog({ items: order.items.map((item) => item.needsName ? { ...item, name: "" } : item) }, order);
+    } else if (order) {
+      receiptDialog(stores.find((store) => store.name === order.store)?.code || "", order);
+    }
+  }
   if (button.dataset.stock) stockDialog(state.stock.find((item) => item.product === button.dataset.stock));
   if (button.dataset.import) receiptDialog(button.dataset.import);
   const { action } = button.dataset;
@@ -755,7 +834,13 @@ document.addEventListener("click", async (event) => {
     try {
       await navigator.clipboard.writeText(state.mail.forwardTo);
       announce("Адрес для пересылки скопирован.");
-    } catch { announce("Скопируй адрес из карточки «Адрес для пересылки»."); }
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents($("receipt-forward-address"));
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      announce("Адрес выделен. Нажми ⌘C, чтобы скопировать.");
+    }
   }
   if (action === "mail-sync" || action === "mail-history" || action === "mail-disconnect") {
     button.disabled = true;
