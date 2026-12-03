@@ -367,16 +367,77 @@ function draw() {
   $("content").innerHTML = state.error ? `<article class="card">${empty(state.error)}</article>` : views[state.page]();
 }
 
-function receiptDialog(code = "vv") {
+const receiptSelections = new WeakMap();
+
+function receiptDialog(code = "") {
   if (!local) {
-    dialog("Добавить чек", '<p class="hint">В демоверсии можно добавить вымышленную покупку и посмотреть, как изменятся журнал и расходы. Свои чеки можно загрузить в локальном приложении.</p><div class="dialog-actions"><button class="button primary" data-action="demo-import">Добавить пример</button></div>');
+    dialog("Добавить чек", '<p class="hint">В локальной «Полке» можно выбрать файл или вставить скриншот чека без регистрации. Здесь можно попробовать на вымышленной покупке.</p><div class="dialog-actions"><button class="button primary" data-action="demo-import">Добавить пример</button></div>');
     return;
   }
-  dialog("Добавить чек", `<p class="hint">Выбери JSON, письмо EML, PDF или фото чека.</p>
-    <form id="receipt-form"><label>Магазин<select class="input" name="store">${stores.map((s) => `<option value="${s.code}"${s.code === code ? " selected" : ""}>${s.name}</option>`).join("")}</select></label>
-    <label>Покупка<select class="input" name="channel"><option value="онлайн">Онлайн</option><option value="магазин">В магазине</option></select></label>
-    <label>Файл чека<input class="input" name="receipt" type="file" accept=".json,.eml,.pdf,.jpg,.jpeg,.png,.heic,.webp" required></label>
-    <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Сохранить чек</button></div></form>`);
+  dialog("Добавить чек", `<form id="receipt-form" data-store="${escapeText(code)}">
+    <div class="receipt-drop">
+      <span class="store-mark" aria-hidden="true">${icon("receipt")}</span>
+      <h3>Перетащи чек сюда</h3>
+      <p class="hint">Фото, PDF, электронный чек или письмо. Скриншот можно вставить через ⌘V.</p>
+      <button class="button primary" type="button" data-action="pick-receipt">Выбрать файл</button>
+      <input type="file" name="receipt" accept=".json,.eml,.pdf,.jpg,.jpeg,.png,.heic,.webp" hidden>
+    </div>
+    <p class="hint">«Полка» читает выбранный файл на Mac. В журнале сохраняются данные покупки, исходный файл туда не копируется.</p>
+    <div class="receipt-store" hidden>
+      <label>Магазин<select class="input" name="store" required><option value="">Выбери магазин</option>
+        ${stores.map((store) => `<option value="${store.code}">${store.name}</option>`).join("")}
+        <option value="other">Другой магазин</option></select></label>
+      <button class="button primary" type="submit">Сохранить чек</button>
+    </div>
+    <p class="form-status" role="status"></p></form>`);
+}
+
+async function importChosenReceipt(form, file, store = form.dataset.store) {
+  if (!file || form.dataset.busy === "true") return;
+  const extension = file.name.split(".").at(-1).toLowerCase();
+  const limit = extension === "eml" ? 25 : 10;
+  if (file.size > limit * 1024 * 1024) {
+    setFormStatus(form, `Выбери файл размером до ${limit} МБ.`, true);
+    return;
+  }
+  const pick = form.querySelector("[data-action=pick-receipt]");
+  const save = form.querySelector("[type=submit]");
+  form.dataset.busy = "true";
+  pick.disabled = save.disabled = true;
+  form.querySelector(".receipt-store").hidden = true;
+  receiptSelections.delete(form);
+  setFormStatus(form, "Читаем чек и сверяем итог…");
+  try {
+    const query = new URLSearchParams({ store, filename: extension });
+    const result = await api(`/api/receipt?${query}`, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file
+    });
+    if (!form.isConnected || !$("dialog").open) return;
+    if (result.needsStore) {
+      receiptSelections.set(form, file);
+      form.querySelector(".receipt-store").hidden = false;
+      form.elements.store.value = "";
+      form.elements.store.focus();
+      setFormStatus(form, "Итог чека сверили. Укажи магазин, чтобы сохранить покупку.");
+      return;
+    }
+    if (result.found === 0) throw new Error("В этом письме не нашлось чека.");
+    if (result.month) state.month = result.month;
+    location.hash = result.pending ? "stores" : "receipts";
+    if (result.pending) {
+      announce(`Добавлено чеков: ${result.added}. На проверку: ${result.pending}.`);
+    } else {
+      announce(result.added ? `Добавлено чеков: ${result.added}.` : "Этот чек уже есть в журнале.");
+    }
+    $("dialog").close();
+    await load();
+  } catch (error) {
+    setFormStatus(form, error.message || "Не удалось прочитать чек.", true);
+  } finally {
+    form.dataset.busy = "false";
+    pick.disabled = save.disabled = false;
+    form.elements.receipt.value = "";
+  }
 }
 
 function showOrder(id) {
@@ -441,19 +502,15 @@ async function handleSubmit(event) {
   event.preventDefault();
   const form = event.target;
   const values = new FormData(form);
+  if (form.id === "receipt-form") {
+    await importChosenReceipt(form, receiptSelections.get(form), values.get("store"));
+    return;
+  }
   const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
   setFormStatus(form, "Обрабатываем…");
   try {
-    if (form.id === "receipt-form") {
-      const file = values.get("receipt");
-      if (file.size > 10 * 1024 * 1024) throw new Error("Выбери файл размером до 10 МБ.");
-      const query = new URLSearchParams({ store: values.get("store"), channel: values.get("channel"), filename: file.name.split(".").at(-1) });
-      const result = await api(`/api/receipt?${query}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
-      state.month = result.month;
-      location.hash = "receipts";
-      announce(result.added ? `Добавлено чеков: ${result.added}.` : "Этот чек уже есть в журнале.");
-    } else if (form.id === "stock-form") {
+    if (form.id === "stock-form") {
       const item = Object.fromEntries(values);
       item.product = item.product.trim();
       item.note = item.note.trim();
@@ -506,8 +563,15 @@ async function handleSubmit(event) {
 
 $("add-receipt").addEventListener("click", () => receiptDialog());
 $("close-dialog").addEventListener("click", () => $("dialog").close());
+$("dialog").addEventListener("close", () => {
+  const form = $("receipt-form");
+  if (form && !$("dialog").open) receiptSelections.delete(form);
+});
 $("dialog-content").addEventListener("submit", handleSubmit);
 $("dialog-content").addEventListener("change", (event) => {
+  if (event.target.name === "receipt" && event.target.form?.id === "receipt-form") {
+    importChosenReceipt(event.target.form, event.target.files[0]);
+  }
   if (event.target.id === "mail-provider") {
     $("mail-help").href = {
       yandex: "https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/others",
@@ -515,6 +579,31 @@ $("dialog-content").addEventListener("change", (event) => {
       gmail: "https://support.google.com/accounts/answer/185833?hl=ru"
     }[event.target.value];
   }
+});
+$("dialog-content").addEventListener("dragover", (event) => {
+  const zone = event.target.closest(".receipt-drop");
+  if (!zone) return;
+  event.preventDefault();
+  zone.dataset.dragging = "true";
+});
+$("dialog-content").addEventListener("dragleave", (event) => {
+  const zone = event.target.closest(".receipt-drop");
+  if (zone && !zone.contains(event.relatedTarget)) zone.dataset.dragging = "false";
+});
+$("dialog-content").addEventListener("drop", (event) => {
+  const zone = event.target.closest(".receipt-drop");
+  if (!zone) return;
+  event.preventDefault();
+  zone.dataset.dragging = "false";
+  importChosenReceipt(zone.closest("form"), event.dataTransfer?.files[0]);
+});
+document.addEventListener("paste", (event) => {
+  const form = $("dialog").open && $("receipt-form");
+  if (!form) return;
+  const image = [...(event.clipboardData?.files ?? [])].find((file) => file.type.startsWith("image/"));
+  if (!image) return;
+  event.preventDefault();
+  importChosenReceipt(form, new File([image], "скриншот." + (image.type === "image/jpeg" ? "jpg" : image.type.split("/")[1]), { type: image.type }));
 });
 $("period").addEventListener("change", (event) => {
   state.month = event.target.value;
@@ -538,6 +627,7 @@ document.addEventListener("click", async (event) => {
   if (button.dataset.stock) stockDialog(state.stock.find((item) => item.product === button.dataset.stock));
   if (button.dataset.import) receiptDialog(button.dataset.import);
   const { action } = button.dataset;
+  if (action === "pick-receipt") button.closest("form").elements.receipt.click();
   if (action === "stock") stockDialog();
   if (action === "connect") connectDialog();
   if (action === "mail-settings") mailDialog();
