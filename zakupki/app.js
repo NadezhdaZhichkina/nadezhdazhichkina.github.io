@@ -369,6 +369,28 @@ function draw() {
 
 const receiptSelections = new WeakMap();
 
+function selectJournalMonth(month) {
+  state.month = month;
+  state.filter = "";
+  state.search = "";
+  location.hash = "receipts";
+}
+
+async function openImportedOrder(result, savedMessage, existingMessage) {
+  if (!(result.added > 0 || result.unchanged > 0) || !result.month || !result.orderId) {
+    throw new Error("Сохранение покупки не подтверждено. Обнови вкладку и попробуй снова.");
+  }
+  selectJournalMonth(result.month);
+  $("dialog").close();
+  await load();
+  if (!state.orders.some((order) => order.id === result.orderId)) {
+    announce("Не удалось показать покупку в журнале. Обнови страницу и проверь выбранный месяц.", true);
+    return;
+  }
+  announce(result.added > 0 ? savedMessage : existingMessage);
+  showOrder(result.orderId);
+}
+
 function receiptDialog(code = "") {
   if (!local) {
     dialog("Добавить чек", '<p class="hint">В локальной «Полке» можно выбрать файл или вставить скриншот чека без регистрации. Здесь можно попробовать на вымышленной покупке.</p><div class="dialog-actions"><button class="button primary" data-action="demo-import">Добавить пример</button></div>');
@@ -378,9 +400,9 @@ function receiptDialog(code = "") {
     <div class="receipt-drop">
       <span class="store-mark" aria-hidden="true">${icon("receipt")}</span>
       <h3>Перетащи чек сюда</h3>
-      <p class="hint">Фото, PDF, электронный чек или письмо. Скриншот можно вставить через ⌘V.</p>
-      <button class="button primary" type="button" data-action="pick-receipt">Выбрать файл</button>
-      <input type="file" name="receipt" accept=".json,.eml,.pdf,.jpg,.jpeg,.png,.heic,.webp" hidden>
+      <p class="hint">Один чек или несколько скриншотов одного заказа. Можно вставить скриншот через ⌘V.</p>
+      <button class="button primary" type="button" data-action="pick-receipt">Выбрать файлы</button>
+      <input type="file" name="receipt" accept=".json,.eml,.pdf,.jpg,.jpeg,.png,.heic,.webp" multiple hidden>
     </div>
     <p class="hint">«Полка» читает выбранный файл на Mac. В журнале сохраняются данные покупки, исходный файл туда не копируется.</p>
     <div class="receipt-store" hidden>
@@ -390,6 +412,43 @@ function receiptDialog(code = "") {
       <button class="button primary" type="submit">Сохранить чек</button>
     </div>
     <p class="form-status" role="status"></p></form>`);
+}
+
+async function importSelectedFiles(form, selection) {
+  const files = [...(selection ?? [])];
+  if (files.length < 2) {
+    await importChosenReceipt(form, files[0]);
+    return;
+  }
+  if (form.dataset.busy === "true") return;
+  if (files.length > 8 || files.some((file) => !/\.(?:png|jpe?g|heic|webp)$/i.test(file.name))) {
+    setFormStatus(form, "Выбери до восьми скриншотов одного заказа. PDF и электронные чеки добавляются по одному.", true);
+    return;
+  }
+  const MB = 1024 * 1024;
+  if (files.some((file) => file.size > 10 * MB) || files.reduce((total, file) => total + file.size, 0) > 47 * MB) {
+    setFormStatus(form, "Допустимый размер — до 10 МБ на изображение и до 47 МБ на весь заказ.", true);
+    return;
+  }
+  const pick = form.querySelector("[data-action=pick-receipt]");
+  const payload = new FormData();
+  for (const file of files) payload.append("screens", file);
+  form.dataset.busy = "true";
+  pick.disabled = true;
+  form.querySelector(".receipt-store").hidden = true;
+  receiptSelections.delete(form);
+  setFormStatus(form, "Читаем скриншоты и объединяем их в один заказ…");
+  try {
+    const query = new URLSearchParams({ store: form.dataset.store });
+    const result = await api(`/api/order/scan?${query}`, { method: "POST", body: payload });
+    if (form.isConnected && $("dialog").open) orderDialog(result.review);
+  } catch (error) {
+    setFormStatus(form, error.message || "Не удалось прочитать скриншоты.", true);
+  } finally {
+    form.dataset.busy = "false";
+    pick.disabled = false;
+    form.elements.receipt.value = "";
+  }
 }
 
 async function importChosenReceipt(form, file, store = form.dataset.store) {
@@ -410,7 +469,9 @@ async function importChosenReceipt(form, file, store = form.dataset.store) {
   try {
     const query = new URLSearchParams({ store, filename: extension });
     const result = await api(`/api/receipt?${query}`, {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", "X-Polka-Receipt-Review": "1" },
+      body: file
     });
     if (!form.isConnected || !$("dialog").open) return;
     if (result.needsStore) {
@@ -426,15 +487,16 @@ async function importChosenReceipt(form, file, store = form.dataset.store) {
       return;
     }
     if (result.found === 0) throw new Error("В этом письме не нашлось чека.");
-    if (result.month) state.month = result.month;
-    location.hash = result.pending ? "stores" : "receipts";
-    if (result.pending) {
-      announce(`Добавлено чеков: ${result.added}. На проверку: ${result.pending}.`);
-    } else {
-      announce(result.added ? `Добавлено чеков: ${result.added}.` : "Этот чек уже есть в журнале.");
+    if (result.pending > 0 && !(result.added > 0 || result.unchanged > 0)) {
+      location.hash = "stores";
+      announce(`На проверку: ${result.pending}. В журнал покупки пока не добавлены.`);
+      $("dialog").close();
+      await load();
+      return;
     }
-    $("dialog").close();
-    await load();
+    const pending = result.pending > 0 ? ` На проверку: ${result.pending}.` : "";
+    await openImportedOrder(result, `Добавлено чеков: ${result.added}.${pending}`,
+      `Чек уже был в журнале. Показана сохранённая покупка.${pending}`);
   } catch (error) {
     setFormStatus(form, error.message || "Не удалось прочитать чек.", true);
   } finally {
@@ -457,7 +519,7 @@ function orderItemRow(item = {}) {
 }
 
 function orderDialog(draft) {
-  dialog("Проверить заказ", `<p class="hint">Сверь дату, товары и сумму списания. В журнале покупка будет отмечена как добавленная по скриншоту.</p>
+  dialog("Проверить заказ", `<p class="hint">${draft.pages > 1 ? `Скриншотов в этом заказе: ${Number(draft.pages)}. ` : ""}Сверь дату, товары и сумму списания.</p>
     <form id="order-form">
       <input type="hidden" name="fingerprint" value="${escapeText(draft.fingerprint)}">
       <div class="order-fields">
@@ -467,6 +529,7 @@ function orderDialog(draft) {
         <label>Дата покупки<input class="input" type="date" name="date" required value="${escapeText(draft.date)}"></label>
         <label>Списано за заказ, ₽<input class="input" name="total" inputmode="decimal" required value="${escapeText(draft.total)}"></label>
       </div>
+      ${draft.totalHint ? `<p class="hint">${escapeText(draft.totalHint)}</p>` : ""}
       <div id="order-items">${(draft.items.length ? draft.items : [{}]).map(orderItemRow).join("")}</div>
       <div><button class="button" type="button" data-action="add-order-item">Добавить товар</button></div>
       <label class="check-label"><input type="checkbox" name="confirmed" required> Заказ получен, сумма окончательная</label>
@@ -557,11 +620,9 @@ async function handleSubmit(event) {
         fingerprint: values.get("fingerprint"), store: values.get("store"), date: values.get("date"),
         total: readAmount(values.get("total")), confirmed: values.get("confirmed") === "on", items
       });
-      state.month = result.month;
-      state.filter = "";
-      state.search = "";
-      location.hash = "receipts";
-      announce(result.added ? "Покупка по скриншоту добавлена." : "Этот заказ уже есть в журнале.");
+      await openImportedOrder(result, "Покупка по скриншоту добавлена.",
+        "Заказ уже был в журнале. Показана сохранённая покупка.");
+      return;
     } else if (form.id === "stock-form") {
       const item = Object.fromEntries(values);
       item.product = item.product.trim();
@@ -599,10 +660,7 @@ async function handleSubmit(event) {
       }
       announce(`Найдено чеков: ${result.found}. Добавлено: ${result.added}. На проверку: ${result.pending}.` +
         (result.failed ? ` Не удалось прочитать файлов: ${result.failed}.` : ""), result.failed > 0);
-      if (result.month && result.added) {
-        state.month = result.month;
-        location.hash = "receipts";
-      }
+      if (result.month && result.added) selectJournalMonth(result.month);
     }
     if (form.isConnected) $("dialog").close();
     await load();
@@ -622,7 +680,7 @@ $("dialog").addEventListener("close", () => {
 $("dialog-content").addEventListener("submit", handleSubmit);
 $("dialog-content").addEventListener("change", (event) => {
   if (event.target.name === "receipt" && event.target.form?.id === "receipt-form") {
-    importChosenReceipt(event.target.form, event.target.files[0]);
+    importSelectedFiles(event.target.form, event.target.files);
   }
   if (event.target.id === "mail-provider") {
     $("mail-help").href = {
@@ -647,7 +705,7 @@ $("dialog-content").addEventListener("drop", (event) => {
   if (!zone) return;
   event.preventDefault();
   zone.dataset.dragging = "false";
-  importChosenReceipt(zone.closest("form"), event.dataTransfer?.files[0]);
+  importSelectedFiles(zone.closest("form"), event.dataTransfer?.files);
 });
 document.addEventListener("paste", (event) => {
   const form = $("dialog").open && $("receipt-form");
