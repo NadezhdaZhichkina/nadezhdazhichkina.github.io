@@ -322,9 +322,20 @@ function storesView() {
   return `<div class="collection">
     <article class="card"><div class="row-leading"><span class="store-mark other">${icon("mail")}</span><div>
       <h3>Чеки из почты ${mail.connected ? '<span class="pill good">Подключена</span>' : ""}</h3>
-      <p class="muted">${mail.connected ? escapeText(mail.provider) + (last ? ` · Последняя проверка ${escapeText(last)}` : "") : "Покупки из разных магазинов в одном журнале."}</p>
+      <p class="muted">${mail.connected ? escapeText(mail.provider) + (last ? ` · Последняя проверка ${escapeText(last)}` : "") : "Один ящик для чеков из разных магазинов. Личные ящики подключать не нужно."}</p>
       ${mail.error ? `<p class="form-status" data-error="true">${escapeText(mail.error)}</p>` : ""}
     </div></div><div class="dialog-actions">${mailButtons}</div></article>
+    ${mail.forwardTo ? `<article class="card"><div><h3>Адрес для пересылки</h3><p class="muted">${escapeText(mail.forwardTo)}</p>
+      <p class="muted">Укажи этот адрес в фильтре по отправителю и теме письма с чеком.</p>
+      <p class="hint">Как настроить фильтр в
+        <a class="connection-link" href="https://yandex.ru/support/yandex-360/customers/mail/ru/web/preferences/filters/forwarding" target="_blank" rel="noopener noreferrer">Яндекс Почте</a>,
+        <a class="connection-link" href="https://help.mail.ru/mail/letters/sorting/filters/" target="_blank" rel="noopener noreferrer">Почте Mail</a>
+        или <a class="connection-link" href="https://support.google.com/mail/answer/10957?hl=ru" target="_blank" rel="noopener noreferrer">Gmail</a>.
+      </p></div>
+      <button class="button" data-action="mail-copy">Скопировать адрес</button></article>` : ""}
+    <article class="card"><div><h3>Старые чеки</h3><p class="muted">Перешли выбранные письма на адрес для чеков или добавь сохранённые письма пачкой.</p></div>
+      <div class="dialog-actions"><button class="button" data-action="mail-archive">Добавить старые письма</button>
+      ${mail.connected ? `<button class="button" data-action="mail-history"${mail.busy ? " disabled" : ""}>Проверить весь ящик</button>` : ""}</div></article>
     ${pending}${stores.map((store) => {
     const connected = store.code === "vv" && state.connection.connected;
     const receiptButton = `<button class="button" data-import="${store.code}">Добавить чек</button>`;
@@ -361,10 +372,10 @@ function receiptDialog(code = "vv") {
     dialog("Добавить чек", '<p class="hint">В демоверсии можно добавить вымышленную покупку и посмотреть, как изменятся журнал и расходы. Свои чеки можно загрузить в локальном приложении.</p><div class="dialog-actions"><button class="button primary" data-action="demo-import">Добавить пример</button></div>');
     return;
   }
-  dialog("Добавить чек", `<p class="hint">Выбери JSON-чек или письмо EML с таким вложением.</p>
+  dialog("Добавить чек", `<p class="hint">Выбери JSON, письмо EML, PDF или фото чека.</p>
     <form id="receipt-form"><label>Магазин<select class="input" name="store">${stores.map((s) => `<option value="${s.code}"${s.code === code ? " selected" : ""}>${s.name}</option>`).join("")}</select></label>
     <label>Покупка<select class="input" name="channel"><option value="онлайн">Онлайн</option><option value="магазин">В магазине</option></select></label>
-    <label>Файл чека<input class="input" name="receipt" type="file" accept=".json,.eml" required></label>
+    <label>Файл чека<input class="input" name="receipt" type="file" accept=".json,.eml,.pdf,.jpg,.jpeg,.png,.heic,.webp" required></label>
     <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Сохранить чек</button></div></form>`);
 }
 
@@ -400,19 +411,29 @@ function connectDialog() {
 
 function mailDialog() {
   if (!local) {
-    dialog("Подключить почту", '<p class="hint">Почта подключается в «Полке» на Mac. Электронные чеки будут попадать в журнал из выбранной папки, пока локальное приложение запущено.</p>');
+    dialog("Подключить почту", '<p class="hint">Подключение доступно в «Полке» на Mac. Можно использовать один отдельный ящик, куда автоматически пересылаются чеки из всех магазинов.</p>');
     return;
   }
-  dialog("Подключить почту", `<p class="hint">Создай в почте папку «Чеки» и настрой правило для писем от магазинов. «Полка» проверяет эту папку каждые пять минут и не помечает письма прочитанными.</p>
+  dialog("Подключить ящик для чеков", `<p class="hint">Создай отдельный ящик и укажи его здесь. После подключения появится адрес, на который можно пересылать только чеки.</p>
     <form id="mail-form" autocomplete="off">
+      <input type="hidden" name="dedicated" value="on">
       <label>Почтовый сервис<select class="input" name="provider" id="mail-provider"><option value="yandex">Яндекс Почта</option><option value="mail">Почта Mail</option><option value="gmail">Gmail</option></select></label>
-      <label>Email<input class="input" name="address" type="email" placeholder="name@example.com" required maxlength="160"></label>
+      <label>Адрес ящика для чеков<input class="input" name="address" type="email" placeholder="name@example.com" required maxlength="160"></label>
       <label>Пароль приложения<input class="input" name="password" type="password" autocomplete="new-password" required maxlength="128"></label>
       <p class="hint"><a class="connection-link" id="mail-help" href="https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/others" rel="noopener noreferrer" target="_blank">Как создать пароль приложения</a></p>
-      <label>Папка с чеками<input class="input" name="folder" value="Чеки" maxlength="120" required></label>
-      <label class="check-label"><input type="checkbox" name="dedicated" id="mail-dedicated"> Это отдельный ящик, сюда приходят только чеки</label>
       <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Подключить и загрузить чеки</button>
       ${state.mail.connected ? '<button class="button" type="button" data-action="mail-disconnect">Отключить</button>' : ""}</div>
+    </form>`);
+}
+
+function archiveDialog() {
+  if (!local) {
+    dialog("Добавить старые письма", '<p class="hint">Историю можно добавить пачкой в «Полке» на Mac. Здесь показана демоверсия.</p>');
+    return;
+  }
+  dialog("Добавить старые письма", `<p class="hint">Выбери только письма с чеками. Можно загрузить несколько файлов EML за раз, в том числе письма со вложенными письмами.</p>
+    <form id="archive-form"><label>Письма с чеками<input class="input" name="emails" type="file" accept=".eml" multiple required></label>
+      <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Загрузить письма</button></div>
     </form>`);
 }
 
@@ -454,6 +475,25 @@ async function handleSubmit(event) {
       await send("/api/mail/connect", Object.fromEntries(values));
       form.reset();
       announce("Почта подключена. «Полка» загружает чеки за последний месяц.");
+    } else if (form.id === "archive-form") {
+      const emails = values.getAll("emails");
+      const result = { added: 0, pending: 0, failed: 0, found: 0, month: "" };
+      for (const [index, file] of emails.entries()) {
+        setFormStatus(form, `Проверяем письмо ${index + 1} из ${emails.length}…`);
+        try {
+          const current = await api("/api/mail/archive", {
+            method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file
+          });
+          for (const key of ["found", "added", "pending"]) result[key] += current[key];
+          if (current.month && current.month > result.month) result.month = current.month;
+        } catch { result.failed++; }
+      }
+      announce(`Найдено чеков: ${result.found}. Добавлено: ${result.added}. На проверку: ${result.pending}.` +
+        (result.failed ? ` Не удалось прочитать файлов: ${result.failed}.` : ""), result.failed > 0);
+      if (result.month && result.added) {
+        state.month = result.month;
+        location.hash = "receipts";
+      }
     }
     if (form.isConnected) $("dialog").close();
     await load();
@@ -474,9 +514,6 @@ $("dialog-content").addEventListener("change", (event) => {
       mail: "https://help.mail.ru/mail/faq/password/external/",
       gmail: "https://support.google.com/accounts/answer/185833?hl=ru"
     }[event.target.value];
-  }
-  if (event.target.id === "mail-dedicated") {
-    event.target.form.elements.folder.disabled = event.target.checked;
   }
 });
 $("period").addEventListener("change", (event) => {
@@ -504,13 +541,21 @@ document.addEventListener("click", async (event) => {
   if (action === "stock") stockDialog();
   if (action === "connect") connectDialog();
   if (action === "mail-settings") mailDialog();
-  if (action === "mail-sync" || action === "mail-disconnect") {
+  if (action === "mail-archive") archiveDialog();
+  if (action === "mail-copy" && state.mail.forwardTo) {
+    try {
+      await navigator.clipboard.writeText(state.mail.forwardTo);
+      announce("Адрес для пересылки скопирован.");
+    } catch { announce("Скопируй адрес из карточки «Адрес для пересылки»."); }
+  }
+  if (action === "mail-sync" || action === "mail-history" || action === "mail-disconnect") {
     button.disabled = true;
     try {
       const disconnect = action === "mail-disconnect";
-      await send(disconnect ? "/api/mail/disconnect" : "/api/mail/sync", {});
+      await send(disconnect ? "/api/mail/disconnect" : "/api/mail/sync", { history: action === "mail-history" });
       if (disconnect) $("dialog").close();
-      announce(disconnect ? "Почта отключена. Сохранённые чеки остались в журнале." : "Проверяем новые письма с чеками.");
+      announce(disconnect ? "Почта отключена. Сохранённые чеки остались в журнале."
+        : action === "mail-history" ? "Проверяем все письма в ящике для чеков…" : "Проверяем новые письма с чеками.");
       await load();
     } catch (error) {
       if (action === "mail-disconnect") setFormStatus(button.form, error.message, true);
