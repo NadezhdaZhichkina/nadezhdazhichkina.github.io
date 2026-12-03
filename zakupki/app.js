@@ -338,7 +338,7 @@ function storesView() {
       ${mail.connected ? `<button class="button" data-action="mail-history"${mail.busy ? " disabled" : ""}>Проверить весь ящик</button>` : ""}</div></article>
     ${pending}${stores.map((store) => {
     const connected = store.code === "vv" && state.connection.connected;
-    const receiptButton = `<button class="button" data-import="${store.code}">Добавить чек</button>`;
+    const receiptButton = `<button class="button" data-import="${store.code}">${store.code === "magnit" ? "Добавить скриншот" : "Добавить чек"}</button>`;
     const controls = store.code !== "vv" ? receiptButton : connected
       ? '<button class="button" data-action="sync">Синхронизировать</button><button class="button" data-action="connect">Переподключить</button>'
       : '<button class="button" data-action="connect">Подключить</button>';
@@ -421,6 +421,10 @@ async function importChosenReceipt(form, file, store = form.dataset.store) {
       setFormStatus(form, "Итог чека сверили. Укажи магазин, чтобы сохранить покупку.");
       return;
     }
+    if (result.review) {
+      orderDialog(result.review);
+      return;
+    }
     if (result.found === 0) throw new Error("В этом письме не нашлось чека.");
     if (result.month) state.month = result.month;
     location.hash = result.pending ? "stores" : "receipts";
@@ -438,6 +442,36 @@ async function importChosenReceipt(form, file, store = form.dataset.store) {
     pick.disabled = save.disabled = false;
     form.elements.receipt.value = "";
   }
+}
+
+function orderItemRow(item = {}) {
+  const units = ["", "шт", "кг", "л"];
+  return `<div class="order-item">
+    <label class="order-name">Товар<input class="input" name="name" maxlength="140" required value="${escapeText(item.name)}"></label>
+    <label>Количество<input class="input" name="quantity" inputmode="decimal" value="${escapeText(item.quantity)}"></label>
+    <label>Ед. изм.<select class="input" name="unit">${units.map((unit) =>
+      `<option value="${unit}"${unit === item.unit ? " selected" : ""}>${unit || "—"}</option>`).join("")}</select></label>
+    <label>Сумма, ₽<input class="input" name="paid" inputmode="decimal" value="${escapeText(item.paid)}"></label>
+    <button class="icon-button" type="button" data-action="remove-order-item" aria-label="Убрать товар" data-icon>${icon("close")}</button>
+  </div>`;
+}
+
+function orderDialog(draft) {
+  dialog("Проверить заказ", `<p class="hint">Сверь дату, товары и сумму списания. В журнале покупка будет отмечена как добавленная по скриншоту.</p>
+    <form id="order-form">
+      <input type="hidden" name="fingerprint" value="${escapeText(draft.fingerprint)}">
+      <div class="order-fields">
+        <label>Магазин<select class="input" name="store" required><option value="">Выбери магазин</option>
+          ${[...stores, { code: "other", name: "Другой магазин" }].map((store) =>
+            `<option value="${store.code}"${store.code === draft.store ? " selected" : ""}>${store.name}</option>`).join("")}</select></label>
+        <label>Дата покупки<input class="input" type="date" name="date" required value="${escapeText(draft.date)}"></label>
+        <label>Списано за заказ, ₽<input class="input" name="total" inputmode="decimal" required value="${escapeText(draft.total)}"></label>
+      </div>
+      <div id="order-items">${(draft.items.length ? draft.items : [{}]).map(orderItemRow).join("")}</div>
+      <div><button class="button" type="button" data-action="add-order-item">Добавить товар</button></div>
+      <label class="check-label"><input type="checkbox" name="confirmed" required> Заказ получен, сумма окончательная</label>
+      <p class="form-status" role="status"></p><div class="dialog-actions"><button class="button primary" type="submit">Сохранить покупку</button></div>
+    </form>`);
 }
 
 function showOrder(id) {
@@ -510,7 +544,25 @@ async function handleSubmit(event) {
   button.disabled = true;
   setFormStatus(form, "Обрабатываем…");
   try {
-    if (form.id === "stock-form") {
+    if (form.id === "order-form") {
+      const readAmount = (value) => value.trim().replace(/\s/g, "").replace(",", ".");
+      const items = [...form.querySelectorAll(".order-item")].map((row) => {
+        const get = (name) => row.querySelector(`[name=${name}]`).value;
+        const quantity = readAmount(get("quantity"));
+        const unit = get("unit");
+        if (quantity && !unit) throw new Error("Выбери единицу измерения для указанного количества.");
+        return { name: get("name"), quantity, unit, paid: readAmount(get("paid")) };
+      });
+      const result = await send("/api/order/confirm", {
+        fingerprint: values.get("fingerprint"), store: values.get("store"), date: values.get("date"),
+        total: readAmount(values.get("total")), confirmed: values.get("confirmed") === "on", items
+      });
+      state.month = result.month;
+      state.filter = "";
+      state.search = "";
+      location.hash = "receipts";
+      announce(result.added ? "Покупка по скриншоту добавлена." : "Этот заказ уже есть в журнале.");
+    } else if (form.id === "stock-form") {
       const item = Object.fromEntries(values);
       item.product = item.product.trim();
       item.note = item.note.trim();
@@ -628,6 +680,15 @@ document.addEventListener("click", async (event) => {
   if (button.dataset.import) receiptDialog(button.dataset.import);
   const { action } = button.dataset;
   if (action === "pick-receipt") button.closest("form").elements.receipt.click();
+  if (action === "add-order-item") {
+    if ($("order-items").children.length >= 60) return;
+    $("order-items").insertAdjacentHTML("beforeend", orderItemRow());
+    $("order-items").lastElementChild.querySelector("input").focus();
+  }
+  if (action === "remove-order-item") {
+    button.closest(".order-item").remove();
+    if (!$("order-items").children.length) $("order-items").innerHTML = orderItemRow();
+  }
   if (action === "stock") stockDialog();
   if (action === "connect") connectDialog();
   if (action === "mail-settings") mailDialog();

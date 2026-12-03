@@ -136,6 +136,15 @@ dialog::backdrop { background: #30232e66; }
 .receipt-drop { display: grid; justify-items: center; gap: 10px; padding: 21px 14px; border: 1px dashed #bb9381; border-radius: 14px; background: #fcf7f3; text-align: center; }
 .receipt-drop[data-dragging="true"] { border-color: var(--accent); background: var(--peach); }
 .receipt-store { display: grid; align-items: end; grid-template-columns: minmax(0, 1fr) max-content; gap: 10px; }
+.order-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.order-item { display: grid; align-items: end; grid-template-columns: minmax(0, 1fr) minmax(0, .66fr) minmax(0, 1fr) auto; gap: 7px; padding: 10px; margin-bottom: 7px; border: 1px solid var(--line); border-radius: 12px; }
+.order-item .order-name { grid-column: 1 / -1; }
+.order-fields input, .order-fields select, .order-item input, .order-item select { width: 100%; }
+.order-item .icon-button { min-height: 41px; }
+@media (max-width: 470px) {
+  .order-fields { grid-template-columns: 1fr 1fr; }
+  .order-fields label:first-child { grid-column: 1 / -1; }
+}
 #dialog-content label:not(.check-label) { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
 .check-label { font-size: 13px; display: flex; gap: 7px; align-items: center; }
 .dialog-actions { margin-top: 8px; }
