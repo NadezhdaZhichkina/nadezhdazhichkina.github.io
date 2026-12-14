@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Оговорки · Личные сообщения · ASIWI</title>
+    <link rel="icon" href="/assets/favicon.svg" />
+    <link rel="stylesheet" href="chat.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a href="/tools/" class="workspace"><span class="brand">a</span> ASIWI</a
+      ><span class="top-separator"></span
+      ><span class="top-label">Рабочее пространство</span
+      ><a class="project" href="../">← К проекту</a>
+    </header>
+    <div class="layout">
+      <aside id="sidebar">
+        <div class="team"><span class="team-icon">А</span> ASIWI</div>
+        <div class="group">Личные сообщения</div>
+        <a class="active" href="#conversation"
+          ><i class="presence"></i>Оговорки <small>БОТ</small></a
+        >
+        <div class="me">
+          <span class="avatar user">В</span>
+          <div><b>Вы</b><span>В браузере</span></div>
+        </div>
+      </aside>
+      <main id="conversation">
+        <header class="channel">
+          <button
+            id="menu"
+            class="icon"
+            aria-label="Личные сообщения"
+            aria-expanded="false"
+          >
+            ☰</button
+          ><i class="presence"></i>
+          <h1>Оговорки</h1>
+          <small>БОТ</small><span class="topic">Проверка договоров</span>
+        </header>
+        <div id="stream" tabindex="0" aria-label="История диалога">
+          <div class="intro">
+            <span class="avatar bot large">§</span>
+            <h2>Оговорки</h2>
+            <p>Личные сообщения с ботом проверки договоров.</p>
+          </div>
+          <div class="date"><span id="today">Сегодня</span></div>
+          <div class="post">
+            <span class="avatar bot">§</span>
+            <div>
+              <div class="author">Оговорки <small>БОТ</small></div>
+              <p>
+                Пришлите пункт договора, ссылку или документ. Я найду условия об
+                ответственности и покажу цитаты, которые стоит проверить.
+              </p>
+              <button class="example" id="example">
+                Попробовать на примере <span>↗</span>
+              </button>
+            </div>
+          </div>
+          <div
+            id="messages"
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions"
+          ></div>
+        </div>
+        <form id="composer">
+          <div class="box">
+            <div id="attached" hidden>
+              <span id="filename"></span
+              ><button
+                type="button"
+                class="icon"
+                id="remove"
+                aria-label="Убрать файл"
+              >
+                ×
+              </button>
+            </div>
+            <textarea
+              id="message"
+              rows="2"
+              maxlength="160000"
+              placeholder="Написать боту Оговорки…"
+              aria-label="Сообщение боту"
+            ></textarea>
+            <div class="tools">
+              <button
+                type="button"
+                id="attach"
+                class="icon"
+                title="Приложить файл"
+                aria-label="Приложить файл"
+              >
+                <svg viewBox="0 0 24 24">
+                  <path
+                    d="m8 13 7-7a3 3 0 0 1 4.2 4.2l-9 9a5 5 0 0 1-7-7l10-10M6.5 15.5l8-8"
+                  />
+                </svg></button
+              ><span>DOCX, PDF, TXT</span
+              ><input
+                type="file"
+                id="file"
+                accept=".docx,.pdf,.txt"
+                hidden
+              /><button
+                type="submit"
+                id="send"
+                class="send"
+                title="Отправить"
+                aria-label="Отправить"
+                disabled
+              >
+                <svg viewBox="0 0 24 24">
+                  <path d="m3 3 18 9-18 9 3-8 9-1-9-1z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="foot">
+            <span>Проверка по правилам в вашем браузере</span
+            ><span>Shift + Enter для переноса</span>
+          </div>
+        </form>
+      </main>
+    </div>
+    <script type="module" src="chat.js"></script>
+  </body>
+</html>
